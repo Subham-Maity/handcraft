@@ -1,0 +1,297 @@
+import { Palette, Type, Space, Motion } from "../theme.slint";
+import { StoneButton } from "../components/buttons.slint";
+
+export struct ModelRowItem {
+    id: string,
+    display-name: string,
+    size-text: string,
+    ram-text: string,
+    languages: string,
+    license-text: string,
+    status-text: string,
+    status-kind: string, // "not-downloaded", "downloading", "paused", "verifying", "installed", "active", "imported"
+    progress: float,
+    is-imported: bool,
+    is-active: bool,
+    is-recommended: bool,
+}
+
+export component ModelsPage inherits Rectangle {
+    in property <string> recommendation-reason: "";
+    in property <string> recommended-model-id: "";
+    in property <bool> below-minimum: false;
+    in property <bool> show-slow-banner: false;
+    in property <string> hardware-summary: "Probing hardware...";
+    in property <bool> speed-test-running: false;
+    in property <[ModelRowItem]> models: [];
+    in-out property <bool> show-override-confirm: false;
+    in-out property <string> pending-override-id: "";
+    in-out property <bool> show-delete-confirm: false;
+    in-out property <string> pending-delete-id: "";
+
+    callback refresh-models();
+    callback use-recommended();
+    callback run-speed-test();
+    callback download-model(string);
+    callback pause-download(string);
+    callback use-model(string);
+    callback confirm-override-model(string);
+    callback delete-model(string);
+    callback import-gguf();
+
+    background: Palette.stone-900;
+
+    VerticalLayout {
+        padding: Space.s16;
+        spacing: Space.s12;
+
+        HorizontalLayout {
+            spacing: Space.s8;
+            Text {
+                text: "Models";
+                font-size: Type.title;
+                font-weight: 700;
+                color: Palette.ink-1;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            StoneButton {
+                text: "Import GGUF...";
+                kind: "secondary";
+                clicked => { root.import-gguf(); }
+            }
+            StoneButton {
+                text: "Refresh";
+                kind: "quiet";
+                clicked => { root.refresh-models(); }
+            }
+        }
+
+        if recommendation-reason != "" : Rectangle {
+            background: below-minimum ? Palette.danger-bg : Palette.stone-800;
+            border-radius: Palette.r-sm;
+            border-width: 1px;
+            border-color: below-minimum ? Palette.danger : Palette.signal;
+            HorizontalLayout {
+                padding: Space.s12;
+                spacing: Space.s8;
+                Text {
+                    text: root.recommendation-reason;
+                    font-size: Type.body;
+                    color: Palette.ink-1;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if recommended-model-id != "" : StoneButton {
+                    text: "Use recommended";
+                    kind: "primary";
+                    clicked => { root.use-recommended(); }
+                }
+            }
+        }
+
+        if show-slow-banner : Rectangle {
+            background: Palette.danger-bg;
+            border-radius: Palette.r-sm;
+            border-width: 1px;
+            border-color: Palette.danger;
+            HorizontalLayout {
+                padding: Space.s8;
+                spacing: Space.s8;
+                Text {
+                    text: "Active model is slower than recommended on this PC.";
+                    font-size: Type.caption;
+                    color: Palette.ink-1;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if recommended-model-id != "" : StoneButton {
+                    text: "Switch to recommended";
+                    kind: "secondary";
+                    clicked => { root.use-recommended(); }
+                }
+            }
+        }
+
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-sm;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+            HorizontalLayout {
+                padding: Space.s12;
+                spacing: Space.s8;
+                Text {
+                    text: root.hardware-summary;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                StoneButton {
+                    text: root.speed-test-running ? "Testing..." : "Run speed test";
+                    kind: "secondary";
+                    enabled: !root.speed-test-running;
+                    clicked => { root.run-speed-test(); }
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: Space.s8;
+                for item in root.models : Rectangle {
+                    background: Palette.stone-800;
+                    border-radius: Palette.r-sm;
+                    border-width: 1px;
+                    border-color: item.is-active ? Palette.signal : Palette.stone-700;
+                    VerticalLayout {
+                        padding: Space.s12;
+                        spacing: Space.s4;
+                        HorizontalLayout {
+                            spacing: Space.s8;
+                            Text {
+                                text: item.display-name;
+                                font-size: Type.heading;
+                                font-weight: 600;
+                                color: Palette.ink-1;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: item.status-text;
+                                font-size: Type.caption;
+                                color: item.is-active ? Palette.signal : Palette.ink-2;
+                            }
+                        }
+                        Text {
+                            text: item.size-text + " · " + item.ram-text + " · " + item.languages + " · " + item.license-text;
+                            font-size: Type.caption;
+                            color: Palette.ink-2;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: Space.s8;
+                            alignment: end;
+                            if item.status-kind == "not-downloaded" : StoneButton {
+                                text: "Download";
+                                kind: "primary";
+                                clicked => { root.download-model(item.id); }
+                            }
+                            if item.status-kind == "downloading" : StoneButton {
+                                text: "Pause";
+                                kind: "secondary";
+                                clicked => { root.pause-download(item.id); }
+                            }
+                            if item.status-kind == "paused" : StoneButton {
+                                text: "Resume";
+                                kind: "primary";
+                                clicked => { root.download-model(item.id); }
+                            }
+                            if (item.status-kind == "installed" || item.status-kind == "imported") && !item.is-active : StoneButton {
+                                text: "Use";
+                                kind: "primary";
+                                clicked => { root.use-model(item.id); }
+                            }
+                            if item.status-kind == "installed" || item.status-kind == "active" || item.status-kind == "imported" : StoneButton {
+                                text: item.is-imported ? "Remove" : "Delete";
+                                kind: "danger";
+                                clicked => {
+                                    root.pending-delete-id = item.id;
+                                    root.show-delete-confirm = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if show-override-confirm : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: 360px;
+            height: 150px;
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s12;
+                Text {
+                    text: "This model may make your PC slow. Use it anyway?";
+                    font-size: Type.body;
+                    color: Palette.ink-1;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    alignment: end;
+                    StoneButton {
+                        text: "Cancel";
+                        kind: "quiet";
+                        clicked => { root.show-override-confirm = false; }
+                    }
+                    StoneButton {
+                        text: "Use anyway";
+                        kind: "danger";
+                        clicked => {
+                            root.show-override-confirm = false;
+                            root.confirm-override-model(root.pending-override-id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if show-delete-confirm : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: 340px;
+            height: 140px;
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s12;
+                Text {
+                    text: "Remove this model?";
+                    font-size: Type.body;
+                    color: Palette.ink-1;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    alignment: end;
+                    StoneButton {
+                        text: "Cancel";
+                        kind: "quiet";
+                        clicked => { root.show-delete-confirm = false; }
+                    }
+                    StoneButton {
+                        text: "Delete";
+                        kind: "danger";
+                        clicked => {
+                            root.show-delete-confirm = false;
+                            root.delete-model(root.pending-delete-id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
