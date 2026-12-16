@@ -1,0 +1,146 @@
+import { Palette, Type, Space } from "theme.slint";
+import { StoneButton } from "components/buttons.slint";
+import { ModelsPage, ModelRowItem } from "pages/models.slint";
+import { CachePage, CacheEntryItem } from "pages/cache.slint";
+import { SettingsPage } from "pages/settings.slint";
+import { ToastMessage, ToastOverlay } from "components/toast.slint";
+export { AppTray } from "tray.slint";
+export { PopupWindow, PopupSuggestion } from "popup.slint";
+export { ModelRowItem, CacheEntryItem }
+
+export component MainWindow inherits Window {
+    in-out property <string> active-tab: "models"; // "models", "cache", "settings"
+
+    // Settings properties
+    in-out property <bool> run-on-startup: false;
+    in property <string> app-version: "0.1.0";
+    in-out property <[ToastMessage]> toasts: [];
+    callback toggle-run-on-startup(bool);
+
+    // Cache properties
+    in property <string> cache-usage-text: "0 entries · 0.0 MB";
+    in property <[CacheEntryItem]> cache-entries: [];
+    in-out property <int> cache-page: 0;
+    in property <bool> cache-has-prev: false;
+    in property <bool> cache-has-next: false;
+    callback refresh-cache();
+    callback prev-cache-page();
+    callback next-cache-page();
+    callback delete-cache-entry(int);
+    callback clear-all-cache();
+
+    // Models properties
+    in property <string> models-recommendation-reason: "";
+    in property <string> models-recommended-id: "";
+    in property <bool> models-below-minimum: false;
+    in property <bool> models-show-slow-banner: false;
+    in property <string> models-hardware-summary: "Probing hardware...";
+    in property <bool> models-speed-test-running: false;
+    in property <[ModelRowItem]> models-list: [];
+    callback refresh-models();
+    callback use-recommended-model();
+    callback run-speed-test();
+    callback download-model(string);
+    callback pause-download(string);
+    callback use-model(string);
+    callback confirm-override-model(string);
+    callback delete-model(string);
+    callback import-gguf();
+
+    title: "Handcraft";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 780px;
+    preferred-height: 580px;
+    min-width: 560px;
+    min-height: 440px;
+    background: Palette.stone-900;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        Rectangle {
+            height: 48px;
+            background: Palette.stone-950;
+            HorizontalLayout {
+                padding-left: Space.s16;
+                padding-right: Space.s16;
+                spacing: Space.s8;
+                alignment: start;
+
+                StoneButton {
+                    text: "Models";
+                    kind: root.active-tab == "models" ? "primary" : "quiet";
+                    clicked => {
+                        root.active-tab = "models";
+                        root.refresh-models();
+                    }
+                }
+                StoneButton {
+                    text: "Cache";
+                    kind: root.active-tab == "cache" ? "primary" : "quiet";
+                    clicked => {
+                        root.active-tab = "cache";
+                        root.refresh-cache();
+                    }
+                }
+                StoneButton {
+                    text: "Settings";
+                    kind: root.active-tab == "settings" ? "primary" : "quiet";
+                    clicked => {
+                        root.active-tab = "settings";
+                    }
+                }
+            }
+        }
+
+        if root.active-tab == "models" : ModelsPage {
+            vertical-stretch: 1;
+            recommendation-reason: root.models-recommendation-reason;
+            recommended-model-id: root.models-recommended-id;
+            below-minimum: root.models-below-minimum;
+            show-slow-banner: root.models-show-slow-banner;
+            hardware-summary: root.models-hardware-summary;
+            speed-test-running: root.models-speed-test-running;
+            models: root.models-list;
+            refresh-models => { root.refresh-models(); }
+            use-recommended => { root.use-recommended-model(); }
+            run-speed-test => { root.run-speed-test(); }
+            download-model(id) => { root.download-model(id); }
+            pause-download(id) => { root.pause-download(id); }
+            use-model(id) => { root.use-model(id); }
+            confirm-override-model(id) => { root.confirm-override-model(id); }
+            delete-model(id) => { root.delete-model(id); }
+            import-gguf => { root.import-gguf(); }
+        }
+
+        if root.active-tab == "cache" : CachePage {
+            vertical-stretch: 1;
+            usage-text: root.cache-usage-text;
+            entries: root.cache-entries;
+            current-page: root.cache-page;
+            has-prev: root.cache-has-prev;
+            has-next: root.cache-has-next;
+            refresh-cache => { root.refresh-cache(); }
+            prev-page => { root.prev-cache-page(); }
+            next-page => { root.next-cache-page(); }
+            delete-entry(id) => { root.delete-cache-entry(id); }
+            clear-all-cache => { root.clear-all-cache(); }
+        }
+
+        if root.active-tab == "settings" : SettingsPage {
+            vertical-stretch: 1;
+            run-on-startup <=> root.run-on-startup;
+            app-version: root.app-version;
+            toggle-run-on-startup(enabled) => {
+                root.toggle-run-on-startup(enabled);
+            }
+        }
+    }
+
+    ToastOverlay {
+        width: 100%;
+        height: 100%;
+        toasts: root.toasts;
+    }
+}
