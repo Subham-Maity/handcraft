@@ -1,0 +1,18 @@
+[package]
+name = "handcraft-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+handcraft-core = { path = "../core" }
+llama-cpp-2.workspace = true
+llama-cpp-sys-2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
