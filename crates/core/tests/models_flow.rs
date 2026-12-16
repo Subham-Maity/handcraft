@@ -221,14 +221,14 @@ impl InferenceEngine for StubInferenceEngine {
     fn ensure_loaded<'a>(
         &'a self,
         _model: &'a ModelConfig,
-        _params: &'a RuntimeParams,
+        _params: RuntimeParams,
     ) -> BoxFuture<'a, Result<LoadInfo, InferenceError>> {
         Box::pin(async {
             Ok(LoadInfo {
-                n_ctx: 4096,
-                n_threads: 4,
                 load_ms: 1,
-                rss_mb: 100,
+                n_ctx_train: 4096,
+                peak_rss_bytes: 100 * 1024 * 1024,
+                already_loaded: false,
             })
         })
     }
@@ -253,9 +253,11 @@ impl InferenceEngine for StubInferenceEngine {
     fn bench(&self, _req: BenchRequest) -> BoxFuture<'_, Result<BenchResult, InferenceError>> {
         Box::pin(async {
             Ok(BenchResult {
-                prompt_tok_per_sec: 100.0,
-                decode_tok_per_sec: 20.0,
-                ttft_ms: 50,
+                prefill_tokens: 100,
+                prefill_ms: 1000,
+                decode_tokens: 20,
+                decode_ms: 1000,
+                peak_rss_bytes: 100 * 1024 * 1024,
             })
         })
     }

@@ -234,7 +234,7 @@ fn missing_vault_key_recreates_key_and_treats_old_rows_as_miss() {
         std::sync::Arc::new(handcraft_core::db::Db::open(dir.join("handcraft.db")).expect("db"));
     let store = std::sync::Arc::new(handcraft_core::cache::SqliteCacheStore::new(db));
     let vault = std::sync::Arc::new(MemoryVault::default());
-    let svc = handcraft_core::cache::DefaultCacheService::new(store, vault.clone());
+    let svc = handcraft_core::cache::DefaultCacheService::new(store.clone(), vault.clone());
 
     let req = handcraft_core::action::AssistRequest::new(
         handcraft_core::action::Action::Fix,
@@ -250,14 +250,23 @@ fn missing_vault_key_recreates_key_and_treats_old_rows_as_miss() {
             .is_some()
     );
 
-    // Simulate missing vault key.
+    // Simulate the vault key going missing between runs, then restart the service.
+    drop(svc);
     vault
         .delete(handcraft_core::secret_vault::CACHE_MASTER_KEY_NAME)
         .expect("delete key");
+    let svc = handcraft_core::cache::DefaultCacheService::new(store, vault.clone());
     assert!(
         svc.lookup(&req, "qwen3-0.6b-q4km")
             .expect("lookup")
             .is_none()
+    );
+    assert_eq!(svc.usage().expect("usage").entry_count, 0);
+    assert!(
+        vault
+            .get(handcraft_core::secret_vault::CACHE_MASTER_KEY_NAME)
+            .expect("vault get")
+            .is_some()
     );
 
     let _ = std::fs::remove_dir_all(&dir);

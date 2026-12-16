@@ -9,7 +9,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::action::AssistRequest;
 use crate::constant::{MAX_SUGGESTIONS, TEMPLATE_VERSION};
-use crate::secret_vault::{MASTER_KEY_LEN, SecretVault};
+use crate::secret_vault::{CACHE_MASTER_KEY_NAME, MASTER_KEY_LEN, SecretVault};
 
 use super::crypto::{KEY_LEN, derive_enc_key, open, seal};
 use super::error::CacheError;
@@ -106,6 +106,17 @@ impl DefaultCacheService {
         };
         if let Some(cached) = guard.as_ref() {
             return Ok(cached.clone());
+        }
+
+        let key_missing = self
+            .vault
+            .get(CACHE_MASTER_KEY_NAME)
+            .map_err(|err| CacheError::Key(err.to_string()))?
+            .is_none();
+        if key_missing {
+            // Rows sealed with the lost key can never be read again (plan §7.3).
+            tracing::warn!("cache master key missing; clearing cache and creating a new key");
+            self.store.clear()?;
         }
 
         let mut master_key = self

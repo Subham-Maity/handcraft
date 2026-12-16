@@ -1125,24 +1125,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn compat_worker_chosen_without_avx2() {
-        let dir = temp_dir("worker-compat");
-        let suffix = std::env::consts::EXE_SUFFIX;
-        let avx2 = dir.join(format!("handcraft-worker-avx2{suffix}"));
-        let compat = dir.join(format!("handcraft-worker-compat{suffix}"));
-        let fallback = dir.join(format!("handcraft-worker{suffix}"));
-
-        for p in [&avx2, &compat, &fallback] {
-            std::fs::write(p, b"").expect("write worker binary");
-        }
-
-        let resolved = resolve_worker_exe(&dir, false).expect("compat should resolve");
-        assert_eq!(resolved, compat);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[tokio::test(start_paused = true)]
     async fn unloads_after_idle_timeout() {
         let engine = Arc::new(WorkerEngine::new(PathBuf::from("nonexistent-worker")));

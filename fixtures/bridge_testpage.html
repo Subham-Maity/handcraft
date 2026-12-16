@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Handcraft Bridge Test Page</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; line-height: 1.5; }
+    label { display: block; font-weight: 600; margin-top: 1.25rem; }
+    textarea, input, [contenteditable] {
+      width: 100%; box-sizing: border-box; padding: 0.5rem; margin-top: 0.25rem;
+      border: 1px solid #888; border-radius: 4px; font-size: 1rem;
+    }
+    [contenteditable] { min-height: 4rem; background: #fff; }
+    textarea[readonly] { background: #f3f3f3; }
+  </style>
+</head>
+<body>
+  <h1>Handcraft Bridge Test Page (T0.3)</h1>
+  <p>Select text (or leave selection empty) in each control and press <strong>Ctrl+Alt+F9</strong>.</p>
+
+  <label for="ta">1. Standard &lt;textarea&gt;</label>
+  <textarea id="ta" rows="3">This is a test sentence in a textarea.</textarea>
+
+  <label for="txt">2. Single-line &lt;input type="text"&gt;</label>
+  <input id="txt" type="text" value="Hello from text input.">
+
+  <label for="pwd">3. Password &lt;input type="password"&gt; (must NEVER be read)</label>
+  <input id="pwd" type="password" value="SecretPassword123">
+
+  <label for="ce">4. ContentEditable &lt;div contenteditable="true"&gt;</label>
+  <div id="ce" contenteditable="true">Editable rich text block here.</div>
+
+  <label for="ro">5. Read-only &lt;textarea readonly&gt;</label>
+  <textarea id="ro" rows="2" readonly>This text is read-only and should not be pasted over.</textarea>
+</body>
+</html>

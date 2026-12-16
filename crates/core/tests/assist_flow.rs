@@ -929,7 +929,8 @@ async fn low_ram_refuses_load_with_message() {
     .with_hardware_probe(Arc::new(StubHardwareProbe(512)), PathBuf::new());
 
     let (tx, rx) = mpsc::channel(16);
-    let req = AssistRequest::new(Action::Fix, UserText::new("She fix it."));
+    let req =
+        AssistRequest::new(Action::Fix, UserText::new("She fix it."), None).expect("valid request");
     service.start(req, tx);
 
     let events = collect_events(rx).await;

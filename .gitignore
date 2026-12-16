@@ -1,0 +1,51 @@
+# Build output
+target/
+dist/
+
+# Dev-only tools (llama-server for format checks, Sysinternals RAMMap)
+.tools/
+
+# Local model files and test downloads
+/models/
+*.gguf
+*.gguf.part
+
+# Local app data when running with --data-dir inside the repo
+.handcraft-data/
+*.db
+*.db-wal
+*.db-shm
+
+# Logs
+logs/
+*.log
+
+# Local planning, architecture, and research docs
+plan.md
+todo.md
+docs/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Agent/skill personal files
+.agents/
+.claude/
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+COMMIT_RULE.md
+commitz.md
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.suo
+*.user
