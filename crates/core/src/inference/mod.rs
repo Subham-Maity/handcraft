@@ -1,0 +1,17 @@
+//! Inference protocol, engine trait, and worker client.
+
+pub mod engine;
+pub mod error;
+pub mod protocol;
+pub mod worker_client;
+
+pub use engine::{
+    BenchRequest, BenchResult, DEFAULT_N_CTX, EngineStatus, GenerateEvent, GenerateRequest,
+    InferenceEngine, InferenceEvent, LoadInfo, ModelConfig, RuntimeParams,
+};
+pub use error::InferenceError;
+pub use protocol::{SamplingConfig, TextSegment, WorkerCommand, WorkerEvent};
+pub use worker_client::{
+    WorkerClient, WorkerEngine, prefix_file_id, prefix_sha8, prune_stale_prefix_files,
+    resolve_worker_exe,
+};
