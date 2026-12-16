@@ -107,6 +107,8 @@ impl PopupStatus {
 pub enum CardStatus {
     Streaming,
     Ready,
+    /// Reserved: the Slint card already renders this state, but no code path sets it yet.
+    #[allow(dead_code)]
     Retrying,
     Truncated,
     Empty,
