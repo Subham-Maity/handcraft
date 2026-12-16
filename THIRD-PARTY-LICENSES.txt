@@ -1,0 +1,9 @@
+Handcraft Third-Party Licenses
+==============================
+
+1. Slint (https://slint.dev) — Royalty-free / GPLv3 / Commercial
+2. llama.cpp (https://github.com/ggml-org/llama.cpp) — MIT License
+3. SQLite (https://sqlite.org) — Public Domain
+4. spellbook (https://github.com/pluots/spellbook) — MPL-2.0 License
+5. wooorm/dictionaries (en, SCOWL-based) — MIT AND BSD Notices (see crates/core/assets/dict/en/license)
+6. Rust workspace crates — MIT / Apache-2.0 / MPL-2.0 / BSD-3-Clause (see Cargo.lock)
