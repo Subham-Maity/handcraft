@@ -1,0 +1,208 @@
+//! Dedicated background OS thread running a tokio `current_thread` runtime.
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use tokio::sync::{mpsc, watch};
+
+use super::state::AppState;
+
+/// Interval between periodic idle-unload checks in [`BackgroundRuntime`].
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Commands dispatched from the Slint UI thread to the background runtime.
+#[derive(Debug, Clone)]
+pub enum AppCommand {
+    /// Load persisted settings and reconcile OS autostart state.
+    LoadSettings,
+    /// Enable or disable launching Handcraft on OS login (`--tray`).
+    SetRunOnStartup {
+        /// Desired autostart state.
+        enabled: bool,
+    },
+    /// Import a local `.gguf` file and mark it as the active model.
+    ImportAndActivateModel {
+        /// Path to the local `.gguf` file.
+        path: PathBuf,
+    },
+    /// Warm the cache index after startup (with `INDEX_WARM_DELAY` on `--tray`).
+    WarmStartup {
+        /// Whether the app started in tray mode.
+        start_in_tray: bool,
+    },
+    /// Global hotkey was pressed by the user.
+    HotkeyPressed,
+    /// User clicked Use/Copy on the Quick-fix card.
+    UseQuickFix,
+    /// User clicked Use/Copy on AI suggestion card `index`.
+    UseSuggestion {
+        /// Zero-based suggestion card index.
+        index: usize,
+    },
+    /// Popup window was closed or cancelled.
+    ClosePopup,
+    /// Typing in the instruction box cancels any running assist request.
+    CancelAssist,
+    /// Submit a rewrite instruction from the popup instruction box.
+    SubmitInstruction {
+        /// Rewrite instruction text.
+        instruction: String,
+    },
+    /// Run `ImprovePrompt` on the captured text.
+    ImprovePrompt,
+    /// Generate the next batch of suggestions up to `MAX_SUGGESTIONS`.
+    MoreSuggestions,
+    /// Load a page of cached entries.
+    LoadCachePage {
+        /// Zero-based page index.
+        page: usize,
+    },
+    /// Delete a single cached entry by row ID.
+    DeleteCacheEntry {
+        /// Row ID to delete.
+        id: i64,
+        /// Current page index to refresh.
+        page: usize,
+    },
+    /// Clear all cached entries.
+    ClearAllCache,
+    /// Load hardware info, recommendation, and model list.
+    LoadModelsPage,
+    /// Run the memory bandwidth speed test.
+    RunSpeedTest,
+    /// Download or resume a catalog model.
+    DownloadModel {
+        /// Catalog model ID.
+        model_id: String,
+    },
+    /// Pause an active model download.
+    PauseDownload {
+        /// Catalog model ID.
+        model_id: String,
+    },
+    /// Activate a downloaded or imported model.
+    UseModel {
+        /// Model ID.
+        model_id: String,
+        /// Whether the user confirmed an override warning.
+        confirmed_override: bool,
+    },
+    /// Delete or remove a model.
+    DeleteModel {
+        /// Model ID.
+        model_id: String,
+    },
+    /// Open a file dialog to import a local GGUF model.
+    ImportGgufDialog,
+    /// Periodically check whether the inference worker has exceeded `WORKER_IDLE_TIMEOUT`.
+    CheckIdleUnload,
+    /// Request graceful shutdown of the background runtime.
+    Shutdown,
+}
+
+/// Handle to the dedicated background runtime thread.
+pub struct BackgroundRuntime {
+    tx: mpsc::UnboundedSender<AppCommand>,
+    shutdown_tx: watch::Sender<bool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl BackgroundRuntime {
+    /// Starts the dedicated background OS thread with a `current_thread` tokio runtime.
+    pub fn start<F>(state: Arc<AppState>, on_command: F) -> Result<Self, std::io::Error>
+    where
+        F: Fn(Arc<AppState>, AppCommand) -> Pin<Box<dyn Future<Output = ()> + Send>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let (tx, mut rx) = mpsc::unbounded_channel::<AppCommand>();
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+
+        let thread = std::thread::Builder::new()
+            .name("handcraft-rt".to_string())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(err) => {
+                        tracing::error!(error = %err, "failed to build tokio runtime");
+                        return;
+                    }
+                };
+
+                rt.block_on(async move {
+                    let handler = Arc::new(on_command);
+                    let mut idle_tick = tokio::time::interval(IDLE_CHECK_INTERVAL);
+                    idle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tokio::select! {
+                            maybe_cmd = rx.recv() => match maybe_cmd {
+                                Some(AppCommand::Shutdown) | None => break,
+                                Some(cmd) => {
+                                    let st = Arc::clone(&state);
+                                    let h = Arc::clone(&handler);
+                                    tokio::spawn(async move {
+                                        h(st, cmd).await;
+                                    });
+                                }
+                            },
+                            _ = idle_tick.tick() => {
+                                let st = Arc::clone(&state);
+                                let h = Arc::clone(&handler);
+                                tokio::spawn(async move {
+                                    h(st, AppCommand::CheckIdleUnload).await;
+                                });
+                            }
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_err() || *shutdown_rx.borrow() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+            })?;
+
+        Ok(Self {
+            tx,
+            shutdown_tx,
+            thread: Some(thread),
+        })
+    }
+
+    /// Sends a command to the background runtime.
+    pub fn send(&self, cmd: AppCommand) {
+        // Intentionally ignore: channel only closes during shutdown.
+        let _ = self.tx.send(cmd);
+    }
+
+    /// Returns a cloneable sender handle for non-blocking event callbacks.
+    pub fn sender(&self) -> mpsc::UnboundedSender<AppCommand> {
+        self.tx.clone()
+    }
+
+    /// Signals shutdown and joins the background runtime thread.
+    pub fn shutdown(&mut self) {
+        // Intentionally ignore: receiver may have already exited.
+        let _ = self.shutdown_tx.send(true);
+        // Intentionally ignore: channel only closes during shutdown.
+        let _ = self.tx.send(AppCommand::Shutdown);
+        if let Some(handle) = self.thread.take() {
+            // Intentionally ignore: avoid panicking if background thread panicked.
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for BackgroundRuntime {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}

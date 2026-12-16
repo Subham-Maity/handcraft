@@ -1,0 +1,16 @@
+export component AppTray inherits SystemTrayIcon {
+    in property <string> status-line: "Handcraft ready";
+    callback open-window();
+    callback quit-app();
+
+    icon: @image-url("../assets/icon.png");
+    tooltip: "Handcraft — Private Offline Writing Assistant";
+
+    Menu {
+        MenuItem { title: status-line; enabled: false; }
+        MenuSeparator {}
+        MenuItem { title: "Open Handcraft"; activated => { root.open-window(); } }
+        MenuSeparator {}
+        MenuItem { title: "Quit Handcraft"; activated => { root.quit-app(); } }
+    }
+}

@@ -1,0 +1,48 @@
+import { Palette, Type, Space, Motion } from "../theme.slint";
+
+export struct ToastMessage {
+    id: int,
+    message: string,
+    kind: string, // "info", "success", "error"
+}
+
+export component ToastOverlay inherits Rectangle {
+    in property <[ToastMessage]> toasts: [];
+
+    background: transparent;
+
+    VerticalLayout {
+        alignment: end;
+        padding: Space.s16;
+        spacing: Space.s8;
+
+        for toast in root.toasts: Rectangle {
+            max-width: 420px;
+            border-radius: Palette.r-sm;
+            border-width: 1px;
+            border-color: toast.kind == "error" ? Palette.danger
+                : toast.kind == "success" ? Palette.signal
+                : Palette.stone-700;
+            background: toast.kind == "error" ? Palette.danger-bg : Palette.stone-800;
+
+            animate opacity { duration: Motion.micro; }
+
+            HorizontalLayout {
+                padding-left: Space.s12;
+                padding-right: Space.s12;
+                padding-top: Space.s8;
+                padding-bottom: Space.s8;
+
+                Text {
+                    text: toast.message;
+                    font-family: Palette.font-ui;
+                    font-size: Type.body;
+                    color: toast.kind == "error" ? Palette.ink-1
+                        : toast.kind == "success" ? Palette.signal
+                        : Palette.ink-1;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

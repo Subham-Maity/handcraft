@@ -1,0 +1,451 @@
+//! Slint UI event loop, system tray wiring, and command dispatch.
+
+pub mod cache;
+pub mod models;
+pub mod popup;
+pub mod settings;
+pub mod toast;
+
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use handcraft_core::inference::EngineStatus;
+use slint::{CloseRequestResponse, ComponentHandle, Weak};
+
+use crate::bootstrap::runtime::{AppCommand, BackgroundRuntime};
+use crate::bootstrap::state::AppState;
+use crate::hotkey::register_global_hotkey;
+use crate::ui::toast::{ToastKind, show_toast};
+use crate::{AppTray, MainWindow, PopupWindow};
+
+/// Shared handle allowing background tasks to update the system tray status line.
+#[derive(Clone, Default)]
+pub struct TraySlot {
+    inner: Arc<Mutex<Option<TrayState>>>,
+}
+
+struct TrayState {
+    weak: Weak<AppTray>,
+    hotkey_available: bool,
+}
+
+impl TraySlot {
+    /// Records the active [`AppTray`] handle and whether the global hotkey registered.
+    pub fn set(&self, weak: Weak<AppTray>, hotkey_available: bool) {
+        let mut guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = Some(TrayState {
+            weak,
+            hotkey_available,
+        });
+    }
+
+    /// Updates the tray status line to reflect `status` when the hotkey is available.
+    pub fn update_for_engine(&self, status: &EngineStatus) {
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(tray) = guard.as_ref() else {
+            return;
+        };
+        if !tray.hotkey_available {
+            return;
+        }
+        let weak = tray.weak.clone();
+        let line = format_tray_status(status);
+        // Intentionally ignore: UI event loop may have already exited during shutdown.
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(tray) = weak.upgrade() {
+                tray.set_status_line(line.into());
+            }
+        });
+    }
+}
+
+/// Formats the system tray status line for an [`EngineStatus`].
+pub fn format_tray_status(status: &EngineStatus) -> String {
+    match status {
+        EngineStatus::Unloaded => "Model unloaded".to_string(),
+        EngineStatus::Loading => "Loading model…".to_string(),
+        EngineStatus::Ready { model_id } => format!("Ready · {model_id}"),
+        EngineStatus::Busy => "Working…".to_string(),
+        EngineStatus::Failed(_) => "Model error".to_string(),
+    }
+}
+
+/// Dispatches an [`AppCommand`] to the appropriate feature handler.
+pub fn dispatch_command(
+    state: Arc<AppState>,
+    main_weak: Weak<MainWindow>,
+    popup_weak: Weak<PopupWindow>,
+    tray_slot: TraySlot,
+    cmd: AppCommand,
+) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        match cmd {
+            AppCommand::LoadSettings => settings::handle_load_settings(state, main_weak).await,
+            AppCommand::SetRunOnStartup { enabled } => {
+                settings::handle_set_run_on_startup(state, main_weak, enabled).await;
+            }
+            AppCommand::ImportAndActivateModel { path } => {
+                settings::handle_import_and_activate_model(state, main_weak, path).await;
+            }
+            AppCommand::WarmStartup { start_in_tray } => {
+                popup::handle_warm_startup(state, start_in_tray).await;
+            }
+            AppCommand::HotkeyPressed => {
+                popup::handle_hotkey_pressed(Arc::clone(&state), popup_weak).await;
+                tray_slot.update_for_engine(&state.engine.status());
+            }
+            AppCommand::UseQuickFix => {
+                popup::handle_use_suggestion(state, main_weak, popup_weak, true, 0).await;
+            }
+            AppCommand::UseSuggestion { index } => {
+                popup::handle_use_suggestion(state, main_weak, popup_weak, false, index).await;
+            }
+            AppCommand::ClosePopup => {
+                popup::handle_close_popup(state, popup_weak).await;
+            }
+            AppCommand::CancelAssist => {
+                popup::handle_cancel_assist(state, popup_weak).await;
+            }
+            AppCommand::SubmitInstruction { instruction } => {
+                popup::handle_submit_instruction(state, popup_weak, instruction).await;
+            }
+            AppCommand::ImprovePrompt => {
+                popup::handle_improve_prompt(state, popup_weak).await;
+            }
+            AppCommand::MoreSuggestions => {
+                popup::handle_more_suggestions(state, popup_weak).await;
+            }
+            AppCommand::LoadCachePage { page } => {
+                cache::handle_load_cache_page(state, main_weak, page).await;
+            }
+            AppCommand::DeleteCacheEntry { id, page } => {
+                cache::handle_delete_cache_entry(state, main_weak, id, page).await;
+            }
+            AppCommand::ClearAllCache => {
+                cache::handle_clear_all_cache(state, main_weak).await;
+            }
+            AppCommand::LoadModelsPage => {
+                models::handle_load_models_page(state, main_weak).await;
+            }
+            AppCommand::RunSpeedTest => {
+                models::handle_run_speed_test(state, main_weak).await;
+            }
+            AppCommand::DownloadModel { model_id } => {
+                models::handle_download_model(state, main_weak, model_id).await;
+            }
+            AppCommand::PauseDownload { model_id } => {
+                models::handle_pause_download(state, main_weak, model_id).await;
+            }
+            AppCommand::UseModel {
+                model_id,
+                confirmed_override,
+            } => {
+                models::handle_use_model(state, main_weak, model_id, confirmed_override).await;
+            }
+            AppCommand::DeleteModel { model_id } => {
+                models::handle_delete_model(state, main_weak, model_id).await;
+            }
+            AppCommand::ImportGgufDialog => {
+                models::handle_import_gguf_dialog(state, main_weak).await;
+            }
+            AppCommand::CheckIdleUnload => {
+                state.engine.unload_if_idle().await;
+                tray_slot.update_for_engine(&state.engine.status());
+            }
+            AppCommand::Shutdown => {}
+        }
+    })
+}
+
+/// Runs the Slint GUI event loop, wiring `MainWindow`, `PopupWindow`, `AppTray`, and global hotkey.
+pub fn run_gui(
+    window: MainWindow,
+    popup: PopupWindow,
+    rt: &Rc<BackgroundRuntime>,
+    tray_slot: &TraySlot,
+    start_in_tray: bool,
+    started_at: Instant,
+) -> Result<(), slint::PlatformError> {
+    window.set_app_version(env!("CARGO_PKG_VERSION").into());
+    wire_callbacks(&window, &popup, rt);
+
+    let _hotkey = match register_global_hotkey(rt) {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            tracing::warn!(error = %err, "global hotkey registration failed");
+            show_toast(&window.as_weak(), err, ToastKind::Error);
+            None
+        }
+    };
+
+    let tray = match AppTray::new() {
+        Ok(tray) => {
+            tray_slot.set(tray.as_weak(), _hotkey.is_some());
+            if _hotkey.is_none() {
+                tray.set_status_line("Hotkey unavailable".into());
+            } else {
+                tray.set_status_line("Model unloaded".into());
+            }
+            let weak_open = window.as_weak();
+            tray.on_open_window(move || {
+                if let Some(win) = weak_open.upgrade() {
+                    // Intentionally ignore: showing a window cannot recover if platform fails.
+                    let _ = win.show();
+                }
+            });
+            tray.on_quit_app(|| {
+                // Intentionally ignore: quit_event_loop only fails if no loop is running.
+                let _ = slint::quit_event_loop();
+            });
+            Some(tray)
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to create system tray icon");
+            None
+        }
+    };
+
+    tracing::info!(
+        tray_ready_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX),
+        tray_available = tray.is_some(),
+        hotkey_available = _hotkey.is_some(),
+        "tray_ready"
+    );
+
+    let weak_close = window.as_weak();
+    window.window().on_close_requested(move || {
+        if let Some(win) = weak_close.upgrade() {
+            // Intentionally ignore: hiding the window is best-effort on close request.
+            let _ = win.hide();
+        }
+        CloseRequestResponse::HideWindow
+    });
+
+    let weak_popup_close = popup.as_weak();
+    let rt_popup_close = Rc::clone(rt);
+    popup.window().on_close_requested(move || {
+        if let Some(win) = weak_popup_close.upgrade() {
+            // Intentionally ignore: hiding popup on close request.
+            let _ = win.hide();
+        }
+        rt_popup_close.send(AppCommand::ClosePopup);
+        CloseRequestResponse::HideWindow
+    });
+
+    rt.send(AppCommand::LoadSettings);
+    rt.send(AppCommand::LoadModelsPage);
+    rt.send(AppCommand::WarmStartup { start_in_tray });
+
+    if !start_in_tray {
+        window.show()?;
+    }
+
+    slint::run_event_loop_until_quit()?;
+    drop(tray);
+    Ok(())
+}
+
+fn wire_callbacks(window: &MainWindow, popup: &PopupWindow, rt: &Rc<BackgroundRuntime>) {
+    {
+        let rt = Rc::clone(rt);
+        window.on_toggle_run_on_startup(move |enabled| {
+            rt.send(AppCommand::SetRunOnStartup { enabled });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_close_requested(move || {
+            rt.send(AppCommand::ClosePopup);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_use_quick_fix(move || {
+            rt.send(AppCommand::UseQuickFix);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_use_suggestion(move |idx| {
+            if let Ok(index) = usize::try_from(idx) {
+                rt.send(AppCommand::UseSuggestion { index });
+            }
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_instruction_edited(move |_| {
+            rt.send(AppCommand::CancelAssist);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_submit_instruction(move |instruction| {
+            rt.send(AppCommand::SubmitInstruction {
+                instruction: instruction.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_improve_prompt_clicked(move || {
+            rt.send(AppCommand::ImprovePrompt);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        popup.on_more_clicked(move || {
+            rt.send(AppCommand::MoreSuggestions);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        popup.on_open_models_clicked(move || {
+            if let Some(win) = weak_main.upgrade() {
+                win.set_active_tab("models".into());
+                let _ = win.show();
+            }
+            rt.send(AppCommand::LoadModelsPage);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_refresh_cache(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::LoadCachePage { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_prev_cache_page(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0)
+                .saturating_sub(1);
+            rt.send(AppCommand::LoadCachePage { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_next_cache_page(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0)
+                .saturating_add(1);
+            rt.send(AppCommand::LoadCachePage { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_delete_cache_entry(move |id| {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::DeleteCacheEntry {
+                id: i64::from(id),
+                page,
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_clear_all_cache(move || {
+            rt.send(AppCommand::ClearAllCache);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_refresh_models(move || {
+            rt.send(AppCommand::LoadModelsPage);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_use_recommended_model(move || {
+            if let Some(win) = weak_main.upgrade() {
+                let id = win.get_models_recommended_id().to_string();
+                if !id.is_empty() {
+                    rt.send(AppCommand::UseModel {
+                        model_id: id,
+                        confirmed_override: true,
+                    });
+                }
+            }
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_run_speed_test(move || {
+            rt.send(AppCommand::RunSpeedTest);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_download_model(move |id| {
+            rt.send(AppCommand::DownloadModel {
+                model_id: id.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_pause_download(move |id| {
+            rt.send(AppCommand::PauseDownload {
+                model_id: id.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_use_model(move |id| {
+            rt.send(AppCommand::UseModel {
+                model_id: id.to_string(),
+                confirmed_override: false,
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_confirm_override_model(move |id| {
+            rt.send(AppCommand::UseModel {
+                model_id: id.to_string(),
+                confirmed_override: true,
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_delete_model(move |id| {
+            rt.send(AppCommand::DeleteModel {
+                model_id: id.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_import_gguf(move || {
+            rt.send(AppCommand::ImportGgufDialog);
+        });
+    }
+}

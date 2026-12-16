@@ -1,0 +1,84 @@
+import { Palette, Type, Space, Motion } from "../theme.slint";
+
+export component StoneButton inherits Rectangle {
+    in property <string> text: "";
+    in property <string> kind: "secondary"; // "primary", "secondary", "quiet", "danger"
+    in property <bool> enabled: true;
+    callback clicked();
+
+    min-height: 32px;
+    min-width: 72px;
+    border-radius: Palette.r-sm;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? Palette.signal
+        : kind == "primary" ? Palette.signal
+        : kind == "danger" ? Palette.danger
+        : kind == "quiet" ? transparent
+        : Palette.stone-700;
+
+    background: !enabled ? Palette.stone-900
+        : touch.pressed ? (
+            kind == "primary" ? Palette.signal-dark
+            : kind == "danger" ? Palette.danger-bg
+            : Palette.stone-700
+        )
+        : touch.has-hover ? (
+            kind == "primary" ? Palette.signal-dark
+            : kind == "danger" ? Palette.danger-bg
+            : Palette.stone-800
+        )
+        : (
+            kind == "primary" ? Palette.signal
+            : kind == "danger" ? Palette.danger-bg
+            : kind == "quiet" ? transparent
+            : Palette.stone-800
+        );
+
+    animate background { duration: Motion.micro; }
+    animate border-color { duration: Motion.micro; }
+
+    accessible-role: AccessibleRole.button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Space.s12;
+        padding-right: Space.s12;
+        padding-top: Space.s8;
+        padding-bottom: Space.s8;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-family: Palette.font-ui;
+            font-size: Type.body;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: !root.enabled ? Palette.stone-500
+                : root.kind == "primary" && !touch.has-hover && !touch.pressed ? Palette.stone-950
+                : root.kind == "danger" ? Palette.danger
+                : Palette.ink-1;
+        }
+    }
+}

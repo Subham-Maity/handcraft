@@ -1,0 +1,142 @@
+import { CheckBox } from "std-widgets.slint";
+import { Palette, Type, Space } from "../theme.slint";
+
+export component SettingsPage inherits Rectangle {
+    in-out property <bool> run-on-startup: false;
+    in property <string> app-version: "0.1.0";
+    in property <string> hotkey-label: "Ctrl+Alt+Space";
+    callback toggle-run-on-startup(bool);
+
+    background: transparent;
+
+    VerticalLayout {
+        padding: Space.s16;
+        spacing: Space.s16;
+        alignment: start;
+
+        Text {
+            text: "Settings";
+            font-family: Palette.font-ui;
+            font-size: Type.title;
+            font-weight: 600;
+            color: Palette.ink-1;
+        }
+
+        // Startup section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "General";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                CheckBox {
+                    text: "Start with Windows (minimized to tray)";
+                    checked <=> root.run-on-startup;
+                    toggled => {
+                        root.toggle-run-on-startup(self.checked);
+                    }
+                }
+            }
+        }
+
+        // Hotkey section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            HorizontalLayout {
+                padding: Space.s16;
+                spacing: Space.s12;
+                alignment: space-between;
+
+                VerticalLayout {
+                    spacing: Space.s4;
+                    Text {
+                        text: "Global Hotkey";
+                        font-family: Palette.font-ui;
+                        font-size: Type.heading;
+                        font-weight: 600;
+                        color: Palette.ink-1;
+                    }
+                    Text {
+                        text: "Open Handcraft popup from any text box";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                    }
+                }
+
+                Rectangle {
+                    background: Palette.stone-900;
+                    border-radius: Palette.r-sm;
+                    border-width: 1px;
+                    border-color: Palette.stone-700;
+                    HorizontalLayout {
+                        padding-left: Space.s12;
+                        padding-right: Space.s12;
+                        padding-top: Space.s4;
+                        padding-bottom: Space.s4;
+                        Text {
+                            text: root.hotkey-label;
+                            font-family: Palette.font-ui;
+                            font-size: Type.body;
+                            font-weight: 600;
+                            color: Palette.signal;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // About section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "About";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                Text {
+                    text: "Handcraft v" + root.app-version + " — Private, offline writing assistant";
+                    font-family: Palette.font-ui;
+                    font-size: Type.body;
+                    color: Palette.ink-1;
+                }
+
+                Text {
+                    text: "License: MIT. Uses llama.cpp (MIT), Slint (GPLv3/Royalty-free), SQLite (Public Domain).";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
