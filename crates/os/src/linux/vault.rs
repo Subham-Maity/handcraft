@@ -84,15 +84,15 @@ impl SecretVault for LinuxSecretVault {
             let output = Command::new("secret-tool")
                 .args(["lookup", "service", VAULT_SERVICE, "account", name])
                 .output();
-            if let Ok(out) = output {
-                if out.status.success() {
-                    let hex_str = String::from_utf8_lossy(&out.stdout);
-                    let trimmed = hex_str.trim();
-                    if !trimmed.is_empty() {
-                        let decoded =
-                            decode_hex(trimmed).map_err(|err| VaultError::Read(err.to_string()))?;
-                        return Ok(Some(Zeroizing::new(decoded)));
-                    }
+            if let Ok(out) = output
+                && out.status.success()
+            {
+                let hex_str = String::from_utf8_lossy(&out.stdout);
+                let trimmed = hex_str.trim();
+                if !trimmed.is_empty() {
+                    let decoded =
+                        decode_hex(trimmed).map_err(|err| VaultError::Read(err.to_string()))?;
+                    return Ok(Some(Zeroizing::new(decoded)));
                 }
             }
         }
@@ -120,10 +120,10 @@ impl SecretVault for LinuxSecretVault {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(encoded.as_bytes());
             }
-            if let Ok(status) = child.wait() {
-                if status.success() {
-                    return Ok(());
-                }
+            if let Ok(status) = child.wait()
+                && status.success()
+            {
+                return Ok(());
             }
         }
         self.write_fallback(name, secret)
@@ -155,7 +155,7 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, &'static str> {
     }
     let mut out = Vec::with_capacity(s.len() / 2);
     let bytes = s.as_bytes();
-    for chunk in bytes.chunks_exact(2) {
+    for chunk in bytes.chunks(2) {
         let pair = std::str::from_utf8(chunk).map_err(|_| "invalid utf-8 in hex")?;
         let val = u8::from_str_radix(pair, 16).map_err(|_| "invalid hex digit")?;
         out.push(val);

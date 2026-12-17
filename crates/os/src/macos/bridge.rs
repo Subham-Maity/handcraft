@@ -52,7 +52,7 @@ impl TextBridge for MacosTextBridge {
         }
 
         Ok(CapturedText {
-            text: UserText::from(text),
+            text: UserText::new(text),
             target: CaptureTarget {
                 window_id: u64::from(focused.process_id),
                 process_id: focused.process_id,

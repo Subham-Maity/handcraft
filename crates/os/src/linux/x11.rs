@@ -85,15 +85,14 @@ pub(crate) fn replace_via_clipboard(
     target: &CaptureTarget,
     replacement: &str,
 ) -> Result<ReplaceOutcome, BridgeError> {
-    if target.window_id != 0 {
-        if let Some(current) = active_window_id() {
-            if current != target.window_id {
-                set_clipboard(replacement)?;
-                return Ok(ReplaceOutcome::CopiedToClipboard {
-                    reason: CopyReason::FocusChanged,
-                });
-            }
-        }
+    if target.window_id != 0
+        && let Some(current) = active_window_id()
+        && current != target.window_id
+    {
+        set_clipboard(replacement)?;
+        return Ok(ReplaceOutcome::CopiedToClipboard {
+            reason: CopyReason::FocusChanged,
+        });
     }
 
     let previous = get_clipboard().ok();
