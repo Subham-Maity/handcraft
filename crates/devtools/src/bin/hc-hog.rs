@@ -1,11 +1,5 @@
 //! T0.10 & T0.6 memory hog tool: allocates and touches RAM until `ullAvailPhys` ≈ N MB.
 
-#[cfg(not(target_os = "windows"))]
-fn main() {
-    eprintln!("hc-hog is only supported on Windows.");
-    std::process::exit(1);
-}
-
 #[cfg(target_os = "windows")]
 mod win {
     use std::mem::size_of;
@@ -105,6 +99,7 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        eprintln!("hc-hog is only supported on Windows.");
         std::process::ExitCode::FAILURE
     }
 }

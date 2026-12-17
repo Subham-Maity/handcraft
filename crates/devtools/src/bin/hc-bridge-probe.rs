@@ -1,11 +1,5 @@
 //! T0.3 bridge probe binary: tests Windows text capture and replace on Ctrl+Alt+F9.
 
-#[cfg(not(target_os = "windows"))]
-fn main() {
-    eprintln!("hc-bridge-probe is only supported on Windows.");
-    std::process::exit(1);
-}
-
 #[cfg(target_os = "windows")]
 mod win {
     use std::fs::{self, OpenOptions};
@@ -456,6 +450,7 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        eprintln!("hc-bridge-probe is only supported on Windows.");
         std::process::ExitCode::FAILURE
     }
 }
