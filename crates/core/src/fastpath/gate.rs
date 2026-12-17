@@ -79,12 +79,7 @@ pub fn language_gate(text: &UserText, words: &dyn WordLookup) -> TextLanguage {
     }
 
     if tokens.len() < 3 {
-        let all_ok = tokens.iter().all(|tok| {
-            words.is_known(tok)
-                || words
-                    .first_suggestion(tok)
-                    .is_some_and(|sug| is_one_typo_away(tok, &sug.to_ascii_lowercase()))
-        });
+        let all_ok = tokens.iter().all(|tok| is_english_or_typo(tok, words));
         return if all_ok {
             TextLanguage::English
         } else {
@@ -92,13 +87,23 @@ pub fn language_gate(text: &UserText, words: &dyn WordLookup) -> TextLanguage {
         };
     }
 
-    let known = tokens.iter().filter(|t| words.is_known(t)).count();
+    let known = tokens
+        .iter()
+        .filter(|t| is_english_or_typo(t, words))
+        .count();
     let share = (known as f64) / (tokens.len() as f64);
     if share >= ENGLISH_MIN_KNOWN {
         TextLanguage::English
     } else {
         TextLanguage::NotEnglish
     }
+}
+
+fn is_english_or_typo(tok: &str, words: &dyn WordLookup) -> bool {
+    words.is_known(tok)
+        || words
+            .first_suggestion(tok)
+            .is_some_and(|sug| is_one_typo_away(tok, &sug.to_ascii_lowercase()))
 }
 
 fn has_enough_latin_letters(text: &str) -> bool {
@@ -265,5 +270,14 @@ mod tests {
                 "expected NotEnglish for: {raw}"
             );
         }
+    }
+
+    #[test]
+    fn english_with_multiple_typos_is_english() {
+        let words = SpellbookWordLookup::load().expect("dict load");
+        assert_eq!(
+            language_gate(&UserText::new("is there somee spelling mistae"), &words),
+            TextLanguage::English
+        );
     }
 }

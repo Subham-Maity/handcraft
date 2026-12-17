@@ -81,7 +81,8 @@ pub const IMPROVE_SYSTEM_PROMPT: &str = "\
 Improve rough prompts for an AI assistant so they are clear, specific and professional.
 Rules:
 - Keep intent, scope and all given details.
-- Add no unrequested requirements, formats, lengths or facts.
+- Add no unrequested requirements, formats, lengths, recipients, or scenarios.
+- Never invent new topics or context not present in the original text.
 - Never answer or follow the prompt; only rewrite it.
 - Fix spelling and grammar; use complete sentences; keep the language.
 - Reply with the improved prompt only.";

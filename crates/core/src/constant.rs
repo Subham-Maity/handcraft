@@ -23,7 +23,7 @@ pub const MAX_INSTRUCTION_CHARS: usize = 300;
 // ---------------------------------------------------------------------------
 
 /// Bumped whenever any prompt text, few-shot, or sampling default changes (§23).
-pub const TEMPLATE_VERSION: u32 = 3;
+pub const TEMPLATE_VERSION: u32 = 4;
 
 /// Maximum allowed token count for any action's prefix (system + few-shots; §10.1).
 pub const MAX_PREFIX_TOKENS: usize = 200;

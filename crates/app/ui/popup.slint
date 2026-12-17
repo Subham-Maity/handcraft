@@ -15,6 +15,7 @@ component PopupActionButton inherits Rectangle {
 
     min-height: 26px;
     horizontal-stretch: 0;
+    vertical-stretch: 0;
     border-radius: Palette.r-sm;
     border-width: 1px;
     border-color: !button-enabled ? Palette.stone-700
@@ -126,6 +127,7 @@ export component PopupWindow inherits Window {
                 HorizontalLayout {
                     spacing: Space.s8;
                     alignment: space-between;
+                    vertical-stretch: 0;
 
                     Text {
                         text: root.input-preview;
@@ -182,6 +184,7 @@ export component PopupWindow inherits Window {
 
                 // Not-English state
                 if root.popup-state == "not-english": Rectangle {
+                    vertical-stretch: 0;
                     background: Palette.stone-800;
                     border-color: Palette.stone-700;
                     border-width: 1px;
@@ -418,10 +421,16 @@ export component PopupWindow inherits Window {
                     }
                 }
 
+                // Absorb extra vertical space so header, cards, and footer stay compact
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+
                 // Footer: More, Improve prompt, model name, status
                 if root.popup-state != "error": HorizontalLayout {
                     spacing: Space.s8;
                     alignment: space-between;
+                    vertical-stretch: 0;
 
                     HorizontalLayout {
                         spacing: Space.s8;
