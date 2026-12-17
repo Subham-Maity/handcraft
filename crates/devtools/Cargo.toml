@@ -5,10 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-chrono.workspace = true
-global-hotkey.workspace = true
 handcraft-core = { path = "../core" }
-handcraft-os = { path = "../os" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -17,6 +14,9 @@ unicode-script.workspace = true
 ureq = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+chrono.workspace = true
+global-hotkey.workspace = true
+handcraft-os = { path = "../os" }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
