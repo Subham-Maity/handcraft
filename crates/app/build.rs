@@ -1,6 +1,3 @@
-use std::path::PathBuf;
-use std::process::Command;
-
 fn main() {
     let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
     slint_build::compile_with_config("ui/main.slint", config).expect("compile ui/main.slint");
@@ -11,6 +8,9 @@ fn main() {
 
 #[cfg(target_os = "windows")]
 fn compile_windows_resources() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
     println!("cargo:rerun-if-changed=assets/handcraft.rc");
     println!("cargo:rerun-if-changed=assets/icon.ico");
 
