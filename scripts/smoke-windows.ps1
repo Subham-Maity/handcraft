@@ -9,6 +9,10 @@ $v = $Version.TrimStart("v")
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("hc-smoke-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
+# The app and the installer both register "start with Windows"; put it back as we found it.
+$runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$previousRun = (Get-ItemProperty -Path $runKey -Name "Handcraft" -ErrorAction SilentlyContinue).Handcraft
+
 function Assert-Layout([string]$root) {
     foreach ($f in @("handcraft.exe", "handcraft-worker-avx2.exe", "handcraft-worker-compat.exe", "catalog\models.json", "LICENSE", "THIRD-PARTY-LICENSES.txt")) {
         if (-not (Test-Path (Join-Path $root $f))) { throw "Missing from the package: $f" }
@@ -26,8 +30,11 @@ function Assert-Layout([string]$root) {
 
 function Assert-Starts([string]$root) {
     $exe = Join-Path $root "handcraft.exe"
-    $out = & $exe --version
-    if ($LASTEXITCODE -ne 0) { throw "handcraft --version failed." }
+    # The release build is a Windows-subsystem program, so wait for it and read redirected output.
+    $verFile = Join-Path $work ("version-" + [guid]::NewGuid().ToString("N") + ".txt")
+    $vp = Start-Process -FilePath $exe -ArgumentList @("--version") -Wait -PassThru -RedirectStandardOutput $verFile
+    if ($vp.ExitCode -ne 0) { throw "handcraft --version failed." }
+    $out = (Get-Content $verFile -Raw)
     if ("$out".Trim() -ne "handcraft $v") { throw "Version mismatch: '$out' (expected 'handcraft $v')." }
 
     $data = Join-Path $work "data"
@@ -59,9 +66,13 @@ try {
     # Remove what the silent install registered so the runner is left clean.
     $uninstall = Join-Path $target "Uninstall.exe"
     if (Test-Path $uninstall) { Start-Process -FilePath $uninstall -ArgumentList @("/S", "_?=$target") -Wait | Out-Null }
-    Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Handcraft" -ErrorAction SilentlyContinue
 }
 finally {
+    if ($previousRun) {
+        Set-ItemProperty -Path $runKey -Name "Handcraft" -Value $previousRun
+    } else {
+        Remove-ItemProperty -Path $runKey -Name "Handcraft" -ErrorAction SilentlyContinue
+    }
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 Write-Host "Smoke test passed for $v."

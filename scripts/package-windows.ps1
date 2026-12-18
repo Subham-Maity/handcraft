@@ -34,8 +34,11 @@ try {
         if (Test-Path $candidate) { $makensis = Get-Item $candidate }
     }
     if ($makensis) {
-        $setupPath = Join-Path $OutDir "Handcraft-windows-x64-setup.exe"
-        & $makensis.Source "/DSTAGE_DIR=$stage" "/DOUT_FILE=$setupPath" "/DVERSION=$Version" "scripts\windows-installer.nsi"
+        # NSIS resolves relative paths against the script's folder, so pass absolute ones.
+        $stage = (Resolve-Path $stage).Path
+        $setupPath = Join-Path (Resolve-Path $OutDir).Path "Handcraft-windows-x64-setup.exe"
+        $makensisExe = if ($makensis.PSObject.Properties["Source"]) { $makensis.Source } else { $makensis.FullName }
+        & $makensisExe "/DSTAGE_DIR=$stage" "/DOUT_FILE=$setupPath" "/DVERSION=$Version" "scripts\windows-installer.nsi"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } else {
         Write-Warning "makensis not found; skipped NSIS installer build."
