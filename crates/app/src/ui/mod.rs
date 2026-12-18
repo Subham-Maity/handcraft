@@ -17,6 +17,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use handcraft_core::inference::EngineStatus;
+use handcraft_core::sound::{Cue, cached_ui_wav};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::WinitWindowAccessor;
 use slint::{CloseRequestResponse, ComponentHandle, Weak};
 
 use crate::bootstrap::runtime::{AppCommand, BackgroundRuntime};
@@ -24,7 +27,8 @@ use crate::bootstrap::state::AppState;
 use crate::hotkey::register_global_hotkey;
 use crate::ui::toast::{ToastKind, show_toast};
 use crate::{
-    AppTray, MainWindow, PillWindow, PopupWindow, SetupWindow, StitchWindow, UnderlineWindow,
+    AppTray, MainWindow, PillWindow, PopupWindow, SetupWindow, SoundFx, StitchWindow,
+    UnderlineWindow,
 };
 
 /// Shared handle allowing background tasks to update the system tray status line.
@@ -348,6 +352,8 @@ pub fn run_gui(
                 if let Some(win) = weak_open.upgrade() {
                     // Intentionally ignore: showing a window cannot recover if platform fails.
                     let _ = win.show();
+                    win.set_acrylic(apply_window_glass(win.window()));
+                    win.set_window_active(true);
                 }
             });
             let rt_pill = Rc::clone(rt);
@@ -374,6 +380,7 @@ pub fn run_gui(
     let weak_close = window.as_weak();
     window.window().on_close_requested(move || {
         if let Some(win) = weak_close.upgrade() {
+            win.set_window_active(false);
             // Intentionally ignore: hiding the window is best-effort on close request.
             let _ = win.hide();
         }
@@ -396,13 +403,84 @@ pub fn run_gui(
     rt.send(AppCommand::LoadModelsPage);
     rt.send(AppCommand::WarmStartup { start_in_tray });
 
+    let reduced = handcraft_os::prefers_reduced_motion();
+    window.global::<SoundFx>().set_reduced_motion(reduced);
+    popup.global::<SoundFx>().set_reduced_motion(reduced);
+
+    let st_sound_main = Arc::clone(state);
+    window.global::<SoundFx>().on_play(move |kind| {
+        play_ui_sound(&st_sound_main, kind.as_str());
+    });
+    let st_sound_popup = Arc::clone(state);
+    popup.global::<SoundFx>().on_play(move |kind| {
+        play_ui_sound(&st_sound_popup, kind.as_str());
+    });
+
+    // Pause animated background timers when MainWindow is minimized or unfocused.
+    let active_timer = slint::Timer::default();
+    let weak_active = window.as_weak();
+    active_timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(400),
+        move || {
+            let Some(win) = weak_active.upgrade() else {
+                return;
+            };
+            let is_active = win.window().is_visible()
+                && win
+                    .window()
+                    .with_winit_window(|w| w.has_focus() && !w.is_minimized().unwrap_or(false))
+                    .unwrap_or(true);
+            if win.get_window_active() != is_active {
+                win.set_window_active(is_active);
+            }
+        },
+    );
+
     if !start_in_tray {
         window.show()?;
+        window.set_acrylic(apply_window_glass(window.window()));
+        window.set_window_active(true);
     }
 
     slint::run_event_loop_until_quit()?;
+    drop(active_timer);
     drop(tray);
     Ok(())
+}
+
+/// Applies Windows 11 acrylic backdrop to a Slint window, returning `false` on fallback.
+pub fn apply_window_glass(window: &slint::Window) -> bool {
+    let hwnd = window
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        })
+        .flatten();
+    hwnd.is_some_and(handcraft_os::apply_acrylic)
+}
+
+fn play_ui_sound(state: &AppState, kind: &str) {
+    let prefs = state.prefs_now();
+    if !prefs.sound_enabled || !prefs.ui_sounds || prefs.sound_volume == 0 {
+        return;
+    }
+    let cue = match kind {
+        "click" => Cue::UiClick,
+        "tab" => Cue::UiTab,
+        "toggle-on" => Cue::UiToggle { on: true },
+        "toggle-off" => Cue::UiToggle { on: false },
+        "hover" => {
+            if !prefs.hover_sounds {
+                return;
+            }
+            Cue::UiHover
+        }
+        "open" => Cue::UiOpen,
+        _ => return,
+    };
+    let wav = cached_ui_wav(cue, prefs.sound_volume);
+    handcraft_os::shell::play_wav(&wav);
 }
 
 fn wire_callbacks(

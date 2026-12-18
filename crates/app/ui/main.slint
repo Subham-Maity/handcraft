@@ -1,5 +1,6 @@
-import { Palette, Type, Space } from "theme.slint";
-import { StoneButton } from "components/buttons.slint";
+import { Palette, Type, Space, Motion } from "theme.slint";
+import { NeonButton, StoneButton } from "components/buttons.slint";
+import { GlassPanel, SpaceBackdrop, NeonTabBar } from "components/glass.slint";
 import { ModelsPage, ModelRowItem } from "pages/models.slint";
 import { CachePage, CacheEntryItem } from "pages/cache.slint";
 import { HistoryPage, HistoryEntryItem, HistoryDiffToken } from "pages/history.slint";
@@ -11,11 +12,13 @@ export { PillWindow } from "components/pill.slint";
 export { StitchWindow } from "components/stitch.slint";
 export { UnderlineWindow, UnderlineItem } from "underline.slint";
 export { SetupWindow } from "components/setup.slint";
-export { Accent } from "theme.slint";
+export { Accent, SoundFx } from "theme.slint";
 export { ModelRowItem, CacheEntryItem, HistoryEntryItem, HistoryDiffToken }
 
 export component MainWindow inherits Window {
-    in-out property <string> active-tab: "models"; // "models", "cache", "history", "settings"
+    in-out property <string> active-tab: "models"; // "models", "cache", "history", "settings", "setup"
+    in property <bool> acrylic: false;
+    in property <bool> window-active: true;
 
     // Settings properties
     in-out property <bool> run-on-startup: false;
@@ -45,6 +48,8 @@ export component MainWindow inherits Window {
     in-out property <string> blocked-apps: "";
     in-out property <bool> pill-hidden: false;
     in-out property <bool> sound-enabled: true;
+    in-out property <bool> ui-sounds: true;
+    in-out property <bool> hover-sounds: false;
     in-out property <float> sound-volume: 50;
     in-out property <int> accent-index: 0;
     in-out property <bool> storage-auto-clean: true;
@@ -120,63 +125,44 @@ export component MainWindow inherits Window {
 
     title: "Handcraft";
     icon: @image-url("../assets/icon.png");
-    preferred-width: 780px;
-    preferred-height: 580px;
-    min-width: 560px;
-    min-height: 440px;
-    background: Palette.stone-900;
+    preferred-width: 900px;
+    preferred-height: 660px;
+    min-width: 720px;
+    min-height: 520px;
+    background: transparent;
+    default-font-family: Palette.font-ui;
+    default-font-size: Type.body;
+
+    SpaceBackdrop {
+        width: 100%;
+        height: 100%;
+        acrylic: root.acrylic;
+        window-active: root.window-active;
+    }
 
     VerticalLayout {
         width: 100%;
         height: 100%;
 
-        Rectangle {
-            height: 48px;
-            background: Palette.stone-950;
-            HorizontalLayout {
-                padding-left: Space.s16;
-                padding-right: Space.s16;
-                spacing: Space.s8;
-                alignment: start;
+        if root.active-tab != "setup": HorizontalLayout {
+            padding-top: Space.s12;
+            padding-bottom: Space.s4;
+            alignment: center;
 
-                StoneButton {
-                    text: "Models";
-                    kind: root.active-tab == "models" ? "primary" : "quiet";
-                    clicked => {
-                        if (root.active-tab == "settings" && root.settings-dirty) {
-                            root.save-prefs();
-                        }
-                        root.active-tab = "models";
+            NeonTabBar {
+                active-tab: root.active-tab;
+                window-active: root.window-active;
+                select-tab(tab) => {
+                    if (root.active-tab == "settings" && root.settings-dirty) {
+                        root.save-prefs();
+                    }
+                    root.active-tab = tab;
+                    if (tab == "models") {
                         root.refresh-models();
-                    }
-                }
-                StoneButton {
-                    text: "Cache";
-                    kind: root.active-tab == "cache" ? "primary" : "quiet";
-                    clicked => {
-                        if (root.active-tab == "settings" && root.settings-dirty) {
-                            root.save-prefs();
-                        }
-                        root.active-tab = "cache";
+                    } else if (tab == "cache") {
                         root.refresh-cache();
-                    }
-                }
-                StoneButton {
-                    text: "History";
-                    kind: root.active-tab == "history" ? "primary" : "quiet";
-                    clicked => {
-                        if (root.active-tab == "settings" && root.settings-dirty) {
-                            root.save-prefs();
-                        }
-                        root.active-tab = "history";
+                    } else if (tab == "history") {
                         root.refresh-history();
-                    }
-                }
-                StoneButton {
-                    text: "Settings";
-                    kind: root.active-tab == "settings" ? "primary" : "quiet";
-                    clicked => {
-                        root.active-tab = "settings";
                     }
                 }
             }
@@ -267,6 +253,8 @@ export component MainWindow inherits Window {
             blocked-apps <=> root.blocked-apps;
             pill-hidden <=> root.pill-hidden;
             sound-enabled <=> root.sound-enabled;
+            ui-sounds <=> root.ui-sounds;
+            hover-sounds <=> root.hover-sounds;
             sound-volume <=> root.sound-volume;
             accent-index <=> root.accent-index;
             storage-auto-clean <=> root.storage-auto-clean;
@@ -311,15 +299,12 @@ export component MainWindow inherits Window {
 
         TouchArea {}
 
-        Rectangle {
+        GlassPanel {
             width: 420px;
             height: 170px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
+            active-glow: true;
 
             VerticalLayout {
                 padding: Space.s16;

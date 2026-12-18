@@ -21,6 +21,8 @@ const K_API_ALLOWED: &str = "auto.api_allowed";
 const K_BLOCKED: &str = "auto.blocked";
 const K_SOUND: &str = "sound.enabled";
 const K_VOLUME: &str = "sound.volume";
+const K_UI_SOUNDS: &str = "sound.ui_clicks";
+const K_HOVER_SOUNDS: &str = "sound.ui_hover";
 const K_PILL_HIDDEN: &str = "pill.hidden";
 const K_ACCENT: &str = "pill.accent";
 const K_GLASS: &str = "pill.glass";
@@ -39,8 +41,16 @@ pub const DEFAULT_AUTO_PAUSE_MS: u32 = 5_000;
 /// Accent colour preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Accent {
-    /// Lavender to mint (default).
+    /// Cyber cyan to neon magenta (default).
     #[default]
+    Cyber,
+    /// Synthwave violet to pink.
+    Synthwave,
+    /// Matrix lime to cyan.
+    Matrix,
+    /// Solar amber to neon red.
+    Solar,
+    /// Lavender to mint.
     LavenderMint,
     /// Peach to lavender.
     Dusk,
@@ -50,11 +60,23 @@ pub enum Accent {
 
 impl Accent {
     /// Every preset in the order shown in settings.
-    pub const ALL: [Accent; 3] = [Self::LavenderMint, Self::Dusk, Self::Sage];
+    pub const ALL: [Accent; 7] = [
+        Self::Cyber,
+        Self::Synthwave,
+        Self::Matrix,
+        Self::Solar,
+        Self::LavenderMint,
+        Self::Dusk,
+        Self::Sage,
+    ];
 
     /// Stable id.
     pub fn id(self) -> &'static str {
         match self {
+            Self::Cyber => "cyber",
+            Self::Synthwave => "synthwave",
+            Self::Matrix => "matrix",
+            Self::Solar => "solar",
             Self::LavenderMint => "lavender-mint",
             Self::Dusk => "dusk",
             Self::Sage => "sage",
@@ -72,6 +94,10 @@ impl Accent {
     /// Display name.
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Cyber => "Cyber",
+            Self::Synthwave => "Synthwave",
+            Self::Matrix => "Matrix",
+            Self::Solar => "Solar",
             Self::LavenderMint => "Lavender mint",
             Self::Dusk => "Dusk",
             Self::Sage => "Sage",
@@ -81,6 +107,10 @@ impl Accent {
     /// Gradient start and end as `0xRRGGBB`.
     pub fn stops(self) -> (u32, u32) {
         match self {
+            Self::Cyber => (0x22D3EE, 0xF472B6),
+            Self::Synthwave => (0xA78BFA, 0xF472B6),
+            Self::Matrix => (0xA3E635, 0x22D3EE),
+            Self::Solar => (0xFBBF24, 0xFB7185),
             Self::LavenderMint => (0xB9A7FF, 0x8FF0D0),
             Self::Dusk => (0xFFC7A8, 0xB9A7FF),
             Self::Sage => (0x8FF0D0, 0x8CC8FF),
@@ -117,6 +147,10 @@ pub struct Prefs {
     pub rules: AppRules,
     /// Play sounds.
     pub sound_enabled: bool,
+    /// Play soft UI click/tab/toggle sounds.
+    pub ui_sounds: bool,
+    /// Play ultra-quiet hover ticks.
+    pub hover_sounds: bool,
     /// Volume 0-100.
     pub sound_volume: u8,
     /// Hide the pill completely.
@@ -151,6 +185,8 @@ impl Default for Prefs {
             api_auto_opt_in: false,
             rules: AppRules::default(),
             sound_enabled: true,
+            ui_sounds: true,
+            hover_sounds: false,
             sound_volume: DEFAULT_VOLUME,
             pill_hidden: false,
             accent: Accent::default(),
@@ -239,6 +275,8 @@ impl PrefsStore {
                 api_all_apps: parse_bool(self.settings.get(K_API_ALL)?, false),
             },
             sound_enabled: parse_bool(self.settings.get(K_SOUND)?, d.sound_enabled),
+            ui_sounds: parse_bool(self.settings.get(K_UI_SOUNDS)?, d.ui_sounds),
+            hover_sounds: parse_bool(self.settings.get(K_HOVER_SOUNDS)?, d.hover_sounds),
             sound_volume: self
                 .settings
                 .get(K_VOLUME)?
@@ -318,6 +356,9 @@ impl PrefsStore {
         self.settings
             .set(K_BLOCKED, &AppRules::join_list(&p.rules.blocked))?;
         self.settings.set(K_SOUND, bool_str(p.sound_enabled))?;
+        self.settings.set(K_UI_SOUNDS, bool_str(p.ui_sounds))?;
+        self.settings
+            .set(K_HOVER_SOUNDS, bool_str(p.hover_sounds))?;
         self.settings
             .set(K_VOLUME, &p.sound_volume.min(100).to_string())?;
         self.settings.set(K_PILL_HIDDEN, bool_str(p.pill_hidden))?;

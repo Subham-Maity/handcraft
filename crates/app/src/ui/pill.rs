@@ -888,6 +888,10 @@ impl PillUi {
         self.setup
             .window()
             .set_position(PhysicalPosition::new(x, y));
+        // Intentionally ignore: showing setup card is best-effort.
+        let _ = self.setup.show();
+        self.setup
+            .set_acrylic(crate::ui::apply_window_glass(self.setup.window()));
         // Intentionally ignore: showing is best-effort.
         let _ = self.setup.show();
         if let Some(h) = hwnd_of(self.setup.window()) {
@@ -970,18 +974,27 @@ pub fn post_recommendation(label: String) {
 /// Accent label used in the settings drop-down order.
 pub fn accent_from_index(index: i32) -> Accent {
     match index {
-        1 => Accent::Dusk,
-        2 => Accent::Sage,
-        _ => Accent::LavenderMint,
+        0 => Accent::Cyber,
+        1 => Accent::Synthwave,
+        2 => Accent::Matrix,
+        3 => Accent::Solar,
+        4 => Accent::LavenderMint,
+        5 => Accent::Dusk,
+        6 => Accent::Sage,
+        _ => Accent::Cyber,
     }
 }
 
 /// Settings drop-down index of an accent.
 pub fn index_of_accent(accent: Accent) -> i32 {
     match accent {
-        Accent::LavenderMint => 0,
-        Accent::Dusk => 1,
-        Accent::Sage => 2,
+        Accent::Cyber => 0,
+        Accent::Synthwave => 1,
+        Accent::Matrix => 2,
+        Accent::Solar => 3,
+        Accent::LavenderMint => 4,
+        Accent::Dusk => 5,
+        Accent::Sage => 6,
     }
 }
 
@@ -1044,7 +1057,7 @@ mod tests {
 
     #[test]
     fn accent_index_round_trips() {
-        for i in 0..3 {
+        for i in 0..7 {
             assert_eq!(index_of_accent(accent_from_index(i)), i);
         }
     }

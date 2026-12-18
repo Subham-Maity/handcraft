@@ -1,6 +1,7 @@
-import { CheckBox, ComboBox, LineEdit, Button, Slider, ScrollView } from "std-widgets.slint";
-import { Palette, Type, Space } from "../theme.slint";
-import { StoneButton } from "../components/buttons.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Palette, Accent, Type, Space, Motion } from "../theme.slint";
+import { NeonButton } from "../components/buttons.slint";
+import { GlassPanel, NeonToggle, NeonSlider, NeonComboBox, NeonInput } from "../components/glass.slint";
 import { FeedbackIndicator } from "../components/feedback/indicator.slint";
 
 export component SettingsPage inherits Rectangle {
@@ -31,6 +32,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> blocked-apps: "";
     in-out property <bool> pill-hidden: false;
     in-out property <bool> sound-enabled: true;
+    in-out property <bool> ui-sounds: true;
+    in-out property <bool> hover-sounds: false;
     in-out property <float> sound-volume: 50;
     in-out property <int> accent-index: 0;
     in-out property <bool> storage-auto-clean: true;
@@ -88,32 +91,29 @@ export component SettingsPage inherits Rectangle {
 
         Text {
             text: "Settings";
-            font-family: Palette.font-ui;
+            font-family: Palette.font-display;
             font-size: Type.title;
-            font-weight: 600;
+            font-weight: 700;
+            letter-spacing: 0.3px;
             color: Palette.ink-1;
         }
 
         // Startup section
-        Rectangle {
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
-
+        GlassPanel {
+            vertical-stretch: 0;
             VerticalLayout {
                 padding: Space.s16;
                 spacing: Space.s8;
 
                 Text {
                     text: "General";
-                    font-family: Palette.font-ui;
+                    font-family: Palette.font-display;
                     font-size: Type.heading;
-                    font-weight: 600;
+                    font-weight: 700;
                     color: Palette.ink-1;
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Start with Windows (minimized to tray)";
                     checked <=> root.run-on-startup;
                     toggled => {
@@ -124,21 +124,17 @@ export component SettingsPage inherits Rectangle {
         }
 
         // Third-Party API Mode (Low RAM) section
-        Rectangle {
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
-
+        GlassPanel {
+            vertical-stretch: 0;
             VerticalLayout {
                 padding: Space.s16;
                 spacing: Space.s8;
 
                 Text {
                     text: "Third-Party API (Low RAM Mode)";
-                    font-family: Palette.font-ui;
+                    font-family: Palette.font-display;
                     font-size: Type.heading;
-                    font-weight: 600;
+                    font-weight: 700;
                     color: Palette.ink-1;
                 }
 
@@ -146,19 +142,19 @@ export component SettingsPage inherits Rectangle {
                     text: root.api-status-text;
                     font-family: Palette.font-ui;
                     font-size: Type.caption;
-                    color: root.api-connected ? Palette.signal : Palette.ink-2;
+                    color: root.api-connected ? Accent.a : Palette.ink-2;
                 }
 
                 HorizontalLayout {
                     spacing: Space.s8;
-                    ComboBox {
+                    NeonComboBox {
                         model: ["Gemini", "DeepSeek", "OpenAI", "Claude", "Nemotron", "Grok", "Custom (OpenRouter / etc.)"];
                         current-index <=> root.api-provider-index;
                         selected => {
                             root.api-model-index = 0;
                         }
                     }
-                    LineEdit {
+                    NeonInput {
                         placeholder-text: "Paste API key...";
                         input-type: password;
                         text <=> root.api-key;
@@ -166,25 +162,26 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
 
-                if root.api-provider-index == 6 : LineEdit {
+                if root.api-provider-index == 6 : NeonInput {
                     placeholder-text: "Base URL (e.g. https://openrouter.ai/api/v1 or https://freemodel.in/v1)";
                     text <=> root.api-base-url;
                 }
 
-                if root.api-provider-index != 6 : ComboBox {
+                if root.api-provider-index != 6 : NeonComboBox {
                     model: root.provider-models(root.api-provider-index);
                     current-index <=> root.api-model-index;
                 }
 
-                if root.api-provider-index == 6 : LineEdit {
+                if root.api-provider-index == 6 : NeonInput {
                     placeholder-text: "Model name (e.g. openai/gpt-4o-mini)";
                     text <=> root.api-model;
                 }
 
                 HorizontalLayout {
                     spacing: Space.s8;
-                    Button {
+                    NeonButton {
                         text: root.api-connected ? "Disconnect API" : "Connect API (Unload Local)";
+                        kind: "primary";
                         clicked => {
                             if (root.api-connected) {
                                 root.disconnect-api();
@@ -193,14 +190,16 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    Button {
+                    NeonButton {
                         text: "Test API Key";
+                        kind: "secondary";
                         clicked => {
                             root.test-api(root.api-provider-index, root.api-base-url, root.api-key, root.selected-model-name());
                         }
                     }
-                    Button {
+                    NeonButton {
                         text: "Recommend Local Model";
+                        kind: "secondary";
                         enabled: root.api-connected;
                         clicked => {
                             root.recommend-local-via-api();
@@ -219,37 +218,33 @@ export component SettingsPage inherits Rectangle {
         }
 
         // Auto mode section
-        Rectangle {
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
-
+        GlassPanel {
+            vertical-stretch: 0;
             VerticalLayout {
                 padding: Space.s16;
                 spacing: Space.s8;
 
                 Text {
                     text: "Auto mode";
-                    font-family: Palette.font-ui;
+                    font-family: Palette.font-display;
                     font-size: Type.heading;
-                    font-weight: 600;
+                    font-weight: 700;
                     color: Palette.ink-1;
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Fix the sentence I just wrote, quietly, when I pause";
                     checked <=> root.auto-enabled;
                     toggled => { root.dirty = true; }
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Underline spelling mistakes";
                     checked <=> root.underline-spelling;
                     toggled => { root.dirty = true; }
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Let auto mode send sentences to my API provider";
                     enabled: root.api-connected;
                     checked <=> root.api-auto-opt-in;
@@ -264,7 +259,7 @@ export component SettingsPage inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Allow the API in every app";
                     enabled: root.api-connected && root.api-auto-opt-in;
                     checked <=> root.api-all-apps;
@@ -277,7 +272,7 @@ export component SettingsPage inherits Rectangle {
                     font-size: Type.caption;
                     color: Palette.ink-2;
                 }
-                LineEdit {
+                NeonInput {
                     enabled: root.api-connected && root.api-auto-opt-in && !root.api-all-apps;
                     placeholder-text: "winword.exe, notepad.exe";
                     text <=> root.api-allowed-apps;
@@ -290,7 +285,7 @@ export component SettingsPage inherits Rectangle {
                     font-size: Type.caption;
                     color: Palette.ink-2;
                 }
-                LineEdit {
+                NeonInput {
                     placeholder-text: "code.exe";
                     text <=> root.blocked-apps;
                     edited => { root.dirty = true; }
@@ -307,25 +302,21 @@ export component SettingsPage inherits Rectangle {
         }
 
         // Feedback section
-        Rectangle {
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
-
+        GlassPanel {
+            vertical-stretch: 0;
             VerticalLayout {
                 padding: Space.s16;
                 spacing: Space.s8;
 
                 Text {
                     text: "Feedback";
-                    font-family: Palette.font-ui;
+                    font-family: Palette.font-display;
                     font-size: Type.heading;
-                    font-weight: 600;
+                    font-weight: 700;
                     color: Palette.ink-1;
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Show typing animation";
                     checked <=> root.typing-anim-enabled;
                     toggled => { root.dirty = true; }
@@ -340,7 +331,8 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    ComboBox {
+                    NeonComboBox {
+                        horizontal-stretch: 1;
                         model: ["Plasma wave", "Neon spectrum", "Holo scanline", "Particle stream", "DNA helix", "Glitch bars", "Energy ribbon", "Pulse grid", "Nebula wave", "Cyber sparks"];
                         current-index <=> root.typing-style;
                         selected(v) => { root.dirty = true; }
@@ -369,12 +361,12 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    Slider {
+                    NeonSlider {
+                        horizontal-stretch: 1;
                         minimum: 10;
                         maximum: 100;
-                        enabled: root.typing-anim-enabled;
                         value <=> root.typing-opacity;
-                        released(v) => { root.dirty = true; }
+                        changed(v) => { root.dirty = true; }
                     }
                 }
 
@@ -387,7 +379,8 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    ComboBox {
+                    NeonComboBox {
+                        horizontal-stretch: 1;
                         model: ["Reactor core", "Quantum orbit", "Hyper-sweep bar", "Holo scanner", "Neon heartbeat", "Aurora flow", "Hex charge", "Warp tunnel", "Prism vortex", "Starlight ring"];
                         current-index <=> root.loading-style;
                         selected(v) => { root.dirty = true; }
@@ -417,15 +410,16 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    Slider {
+                    NeonSlider {
+                        horizontal-stretch: 1;
                         minimum: 30;
                         maximum: 100;
                         value <=> root.loading-opacity;
-                        released(v) => { root.dirty = true; }
+                        changed(v) => { root.dirty = true; }
                     }
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Show what will change before fixing";
                     checked <=> root.preview-changes;
                     toggled => { root.dirty = true; }
@@ -440,13 +434,13 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    Slider {
+                    NeonSlider {
+                        horizontal-stretch: 1;
                         minimum: 0;
                         maximum: 1500;
                         step: 100;
-                        enabled: root.preview-changes;
                         value <=> root.preview-ms;
-                        released(v) => { root.dirty = true; }
+                        changed(v) => { root.dirty = true; }
                     }
                 }
 
@@ -459,46 +453,56 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    Slider {
+                    NeonSlider {
+                        horizontal-stretch: 1;
                         minimum: 1.5;
                         maximum: 10.0;
                         step: 0.5;
-                        enabled: root.auto-enabled;
                         value <=> root.auto-pause-sec;
-                        released(v) => { root.dirty = true; }
+                        changed(v) => { root.dirty = true; }
                     }
                 }
             }
         }
 
-        // Look and sound section
-        Rectangle {
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
-
+        // Sound section
+        GlassPanel {
+            vertical-stretch: 0;
             VerticalLayout {
                 padding: Space.s16;
                 spacing: Space.s8;
 
                 Text {
-                    text: "Pill and sound";
-                    font-family: Palette.font-ui;
+                    text: "Sound";
+                    font-family: Palette.font-display;
                     font-size: Type.heading;
-                    font-weight: 600;
+                    font-weight: 700;
                     color: Palette.ink-1;
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Hide the pill when nothing is happening (Ctrl+Alt+H)";
                     checked <=> root.pill-hidden;
                     toggled => { root.dirty = true; }
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Play soft sounds";
                     checked <=> root.sound-enabled;
+                    toggled => { root.dirty = true; }
+                }
+
+                NeonToggle {
+                    text: "UI click sounds";
+                    enabled: root.sound-enabled;
+                    checked <=> root.ui-sounds;
+                    toggled => { root.dirty = true; }
+                }
+
+                NeonToggle {
+                    text: "Hover sounds";
+                    enabled: root.sound-enabled && root.ui-sounds;
+                    checked <=> root.hover-sounds;
                     toggled => { root.dirty = true; }
                 }
 
@@ -511,12 +515,12 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    Slider {
+                    NeonSlider {
+                        horizontal-stretch: 1;
                         minimum: 0;
                         maximum: 100;
-                        enabled: root.sound-enabled;
                         value <=> root.sound-volume;
-                        released(v) => { root.dirty = true; }
+                        changed(v) => { root.dirty = true; }
                     }
                 }
 
@@ -529,8 +533,9 @@ export component SettingsPage inherits Rectangle {
                         color: Palette.ink-2;
                         vertical-alignment: center;
                     }
-                    ComboBox {
-                        model: ["Lavender and mint", "Dusk", "Sage"];
+                    NeonComboBox {
+                        horizontal-stretch: 1;
+                        model: ["Cyber", "Synthwave", "Matrix", "Solar", "Lavender and mint", "Dusk", "Sage"];
                         current-index <=> root.accent-index;
                         selected(v) => { root.dirty = true; }
                     }
@@ -547,11 +552,8 @@ export component SettingsPage inherits Rectangle {
         }
 
         // Storage section
-        Rectangle {
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
+        GlassPanel {
+            vertical-stretch: 0;
 
             VerticalLayout {
                 padding: Space.s16;
@@ -559,13 +561,13 @@ export component SettingsPage inherits Rectangle {
 
                 Text {
                     text: "Storage";
-                    font-family: Palette.font-ui;
+                    font-family: Palette.font-display;
                     font-size: Type.heading;
-                    font-weight: 600;
+                    font-weight: 700;
                     color: Palette.ink-1;
                 }
 
-                CheckBox {
+                NeonToggle {
                     text: "Auto-delete when storage is over the limit";
                     checked <=> root.storage-auto-clean;
                     toggled => { root.dirty = true; root.prefs-changed(); }
@@ -581,7 +583,7 @@ export component SettingsPage inherits Rectangle {
                         vertical-alignment: center;
                         min-width: 150px;
                     }
-                    Slider {
+                    NeonSlider {
                         horizontal-stretch: 1;
                         minimum: 20;
                         maximum: 50;
@@ -601,7 +603,7 @@ export component SettingsPage inherits Rectangle {
                         vertical-alignment: center;
                         min-width: 180px;
                     }
-                    ComboBox {
+                    NeonComboBox {
                         horizontal-stretch: 1;
                         model: ["Marked items first, then oldest", "Only marked items"];
                         current-index <=> root.clean-mode-index;
@@ -627,7 +629,7 @@ export component SettingsPage inherits Rectangle {
                         vertical-alignment: center;
                         min-width: 180px;
                     }
-                    ComboBox {
+                    NeonComboBox {
                         horizontal-stretch: 1;
                         model: ["Never", "7 days", "30 days", "90 days"];
                         current-index <=> root.history-max-days-index;
@@ -647,7 +649,7 @@ export component SettingsPage inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    StoneButton {
+                    NeonButton {
                         text: "Clean up now";
                         kind: "secondary";
                         clicked => {
@@ -659,7 +661,8 @@ export component SettingsPage inherits Rectangle {
         }
 
         // Hotkey section
-        Rectangle {
+        GlassPanel {
+            vertical-stretch: 0;
             background: Palette.stone-800;
             border-radius: Palette.r-md;
             border-width: 1px;
@@ -711,7 +714,8 @@ export component SettingsPage inherits Rectangle {
         }
 
         // About section
-        Rectangle {
+        GlassPanel {
+            vertical-stretch: 0;
             background: Palette.stone-800;
             border-radius: Palette.r-md;
             border-width: 1px;
@@ -748,12 +752,11 @@ export component SettingsPage inherits Rectangle {
     }
     }
 
-        // Sticky footer bar
-        Rectangle {
+        // Floating Glass Save bar
+        GlassPanel {
             height: 56px;
-            background: Palette.stone-900;
-            border-width: 1px;
-            border-color: Palette.stone-700;
+            active-glow: root.dirty;
+            corner-radius: Palette.r-md;
 
             HorizontalLayout {
                 padding-left: Space.s16;
@@ -765,7 +768,7 @@ export component SettingsPage inherits Rectangle {
                     text: root.dirty ? "Unsaved changes" : "All changes saved ✓";
                     font-family: Palette.font-ui;
                     font-size: Type.body;
-                    color: root.dirty ? Palette.signal : Palette.ink-2;
+                    color: root.dirty ? Accent.a : Palette.ink-2;
                     vertical-alignment: center;
                 }
 
@@ -773,7 +776,7 @@ export component SettingsPage inherits Rectangle {
                     spacing: Space.s8;
                     alignment: end;
 
-                    StoneButton {
+                    NeonButton {
                         text: "Discard";
                         kind: "secondary";
                         enabled: root.dirty;
@@ -782,7 +785,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    StoneButton {
+                    NeonButton {
                         text: "Save";
                         kind: "primary";
                         enabled: root.dirty;

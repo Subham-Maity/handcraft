@@ -420,6 +420,8 @@ pub fn push_prefs(weak: &Weak<MainWindow>, prefs: &Prefs) {
             win.set_blocked_apps(prefs.rules.blocked.join(", ").into());
             win.set_pill_hidden(prefs.pill_hidden);
             win.set_sound_enabled(prefs.sound_enabled);
+            win.set_ui_sounds(prefs.ui_sounds);
+            win.set_hover_sounds(prefs.hover_sounds);
             win.set_sound_volume(f32::from(prefs.sound_volume));
             win.set_accent_index(pill::index_of_accent(prefs.accent));
             win.set_storage_auto_clean(prefs.storage_auto_clean);
@@ -457,6 +459,8 @@ pub fn prefs_from_window(win: &MainWindow, current: &Prefs) -> Prefs {
     p.rules.blocked = AppRules::parse_list(win.get_blocked_apps().as_str());
     p.pill_hidden = win.get_pill_hidden();
     p.sound_enabled = win.get_sound_enabled();
+    p.ui_sounds = win.get_ui_sounds();
+    p.hover_sounds = win.get_hover_sounds();
     p.sound_volume = win.get_sound_volume().clamp(0.0, 100.0).round() as u8;
     p.accent = pill::accent_from_index(win.get_accent_index());
     p.storage_auto_clean = win.get_storage_auto_clean();

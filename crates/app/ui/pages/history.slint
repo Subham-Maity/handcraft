@@ -1,6 +1,7 @@
-import { CheckBox, ScrollView } from "std-widgets.slint";
-import { Palette, Type, Space, Motion } from "../theme.slint";
-import { StoneButton } from "../components/buttons.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Palette, Accent, Type, Space, Motion } from "../theme.slint";
+import { NeonButton } from "../components/buttons.slint";
+import { GlassPanel, NeonToggle, StatusChip } from "../components/glass.slint";
 
 export struct HistoryDiffToken {
     text: string,
@@ -44,6 +45,13 @@ export component HistoryPage inherits Rectangle {
 
     private property <int> expanded-id: -1;
     private property <bool> confirm-clear-open: false;
+    private property <bool> entered: false;
+
+    Timer {
+        running: !root.entered;
+        interval: 16ms;
+        triggered => { root.entered = true; }
+    }
 
     background: transparent;
 
@@ -61,9 +69,10 @@ export component HistoryPage inherits Rectangle {
 
                 Text {
                     text: "History";
-                    font-family: Palette.font-ui;
+                    font-family: Palette.font-display;
                     font-size: Type.title;
-                    font-weight: 600;
+                    font-weight: 700;
+                    letter-spacing: 0.3px;
                     color: Palette.ink-1;
                 }
 
@@ -86,7 +95,7 @@ export component HistoryPage inherits Rectangle {
                 spacing: Space.s8;
                 alignment: end;
 
-                CheckBox {
+                NeonToggle {
                     text: "Select page";
                     checked <=> root.page-selected;
                     enabled: root.entries.length > 0;
@@ -95,7 +104,7 @@ export component HistoryPage inherits Rectangle {
                     }
                 }
 
-                StoneButton {
+                NeonButton {
                     text: "Refresh";
                     kind: "secondary";
                     clicked => {
@@ -103,7 +112,7 @@ export component HistoryPage inherits Rectangle {
                     }
                 }
 
-                StoneButton {
+                NeonButton {
                     text: "Delete marked";
                     kind: "secondary";
                     enabled: root.entries.length > 0;
@@ -112,7 +121,7 @@ export component HistoryPage inherits Rectangle {
                     }
                 }
 
-                StoneButton {
+                NeonButton {
                     text: "Clear all";
                     kind: "danger";
                     enabled: root.entries.length > 0;
@@ -125,12 +134,9 @@ export component HistoryPage inherits Rectangle {
         }
 
         // Paged entry list
-        Rectangle {
+        GlassPanel {
             vertical-stretch: 1;
-            background: Palette.stone-950;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
+            corner-radius: Palette.r-md;
 
             if root.entries.length == 0: VerticalLayout {
                 alignment: center;
@@ -154,11 +160,13 @@ export component HistoryPage inherits Rectangle {
                     spacing: Space.s8;
                     alignment: start;
 
-                    for entry in root.entries: Rectangle {
-                        background: Palette.stone-800;
-                        border-radius: Palette.r-sm;
-                        border-width: 1px;
-                        border-color: root.expanded-id == entry.id ? Palette.signal : Palette.stone-700;
+                    for entry[idx] in root.entries: GlassPanel {
+                        vertical-stretch: 0;
+                        corner-radius: Palette.r-sm;
+                        hover-pop: true;
+                        active-glow: root.expanded-id == entry.id;
+                        stagger-index: idx;
+                        anim-tick: root.entered;
 
                         TouchArea {
                             mouse-cursor: MouseCursor.pointer;
@@ -183,7 +191,7 @@ export component HistoryPage inherits Rectangle {
                                         spacing: Space.s8;
                                         alignment: start;
 
-                                        CheckBox {
+                                        NeonToggle {
                                             text: "";
                                             checked: entry.marked;
                                             toggled => {
@@ -195,31 +203,13 @@ export component HistoryPage inherits Rectangle {
                                             text: entry.created-at;
                                             font-family: Palette.font-ui;
                                             font-size: Type.caption;
-                                            color: Palette.ink-2;
+                                            color: Palette.ink-3;
                                             vertical-alignment: center;
                                         }
 
-                                        Rectangle {
-                                            background: Palette.stone-900;
-                                            border-radius: 4px;
-                                            border-width: 1px;
-                                            border-color: Palette.stone-700;
-
-                                            HorizontalLayout {
-                                                padding-left: Space.s8;
-                                                padding-right: Space.s8;
-                                                padding-top: 2px;
-                                                padding-bottom: 2px;
-
-                                                Text {
-                                                    text: entry.source;
-                                                    font-family: Palette.font-ui;
-                                                    font-size: Type.caption;
-                                                    font-weight: 600;
-                                                    color: Palette.signal;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
+                                        StatusChip {
+                                            text: entry.source;
+                                            dot-color: entry.source == "Auto" ? Accent.a : Palette.neon-violet;
                                         }
 
                                         if entry.process-name != "": Text {
@@ -456,12 +446,9 @@ export component HistoryPage inherits Rectangle {
 
         TouchArea {}
 
-        Rectangle {
+        GlassPanel {
             width: 360px;
-            background: Palette.stone-800;
-            border-radius: Palette.r-md;
-            border-width: 1px;
-            border-color: Palette.stone-700;
+            active-glow: true;
 
             VerticalLayout {
                 padding: Space.s16;
