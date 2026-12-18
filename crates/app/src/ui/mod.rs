@@ -165,7 +165,7 @@ pub fn dispatch_command(
             AppCommand::ConnectApi {
                 provider_index,
                 api_key,
-                model: _,
+                model,
             } => {
                 let provider_name = match provider_index {
                     0 => "Gemini",
@@ -177,6 +177,11 @@ pub fn dispatch_command(
                     _ => "API",
                 };
                 let key_empty = api_key.trim().is_empty();
+                let model_label = if model.trim().is_empty() {
+                    "default".to_string()
+                } else {
+                    model.trim().to_string()
+                };
                 let weak = main_weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(win) = weak.upgrade() {
@@ -186,7 +191,10 @@ pub fn dispatch_command(
                         } else {
                             win.set_api_connected(true);
                             win.set_api_status_text(
-                                format!("Connected: {provider_name} (Local model unloaded)").into(),
+                                format!(
+                                    "Connected: {provider_name} ({model_label}) — Local model unloaded"
+                                )
+                                .into(),
                             );
                         }
                     }
