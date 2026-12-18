@@ -585,7 +585,9 @@ fn post_json_curl(
         stdin.write_all(&invocation.stdin)?;
     }
 
+    let started = std::time::Instant::now();
     let output = child.wait_with_output()?;
+    tracing::debug!(ms = started.elapsed().as_millis() as u64, "api: curl");
     if !output.status.success() {
         let failure = match output.status.code() {
             Some(6 | 7) => ApiFailure::Offline,

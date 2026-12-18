@@ -23,7 +23,7 @@ use crate::text::UserText;
 
 use super::limiter::{Backoff, RateLimiter};
 use super::rules::{AutoStatus, Refusal};
-use super::sentence::{SentenceSpan, current_sentence, slice_utf16};
+use super::sentence::{SentenceError, SentenceSpan, current_sentence, slice_utf16};
 use super::trust::{AutoDecision, decide};
 
 /// Longest time one auto request may take.
@@ -84,6 +84,21 @@ fn hash_text(text: &str) -> u64 {
 }
 
 /// Maps an assist error message to an API failure kind, if it is one.
+fn bridge_error_kind(err: &BridgeError) -> &'static str {
+    match err {
+        BridgeError::NoFocusedText => "NoFocusedText",
+        BridgeError::PasswordField => "PasswordField",
+        BridgeError::ElevatedTarget => "ElevatedTarget",
+        BridgeError::UnsupportedTarget(_) => "UnsupportedTarget",
+        BridgeError::EmptyText => "EmptyText",
+        BridgeError::TooLong { .. } => "TooLong",
+        BridgeError::Timeout(_) => "Timeout",
+        BridgeError::Stale => "Stale",
+        BridgeError::Clipboard(_) => "Clipboard",
+        BridgeError::Os(_) => "Os",
+    }
+}
+
 fn api_failure_from_message(msg: &str) -> Option<ApiFailure> {
     [
         ApiFailure::Offline,
@@ -163,11 +178,17 @@ impl AutoFixController {
         self.lock().pending.is_some()
     }
 
+    fn skip(&self, reason: &'static str) {
+        tracing::debug!(reason, "auto: skipped");
+    }
+
     /// Checks the current sentence once the person has paused.
     pub async fn on_pause(self: &Arc<Self>) {
+        let started = Instant::now();
         let generation = self.generation.load(Ordering::Acquire);
         let prefs = (self.deps.prefs)();
         if !prefs.auto_enabled {
+            self.skip("disabled");
             return;
         }
 
@@ -176,12 +197,28 @@ impl AutoFixController {
         let snapshot = match tokio::task::spawn_blocking(move || bridge.snapshot_field()).await {
             Ok(Ok(s)) => s,
             Ok(Err(BridgeError::ElevatedTarget)) => {
+                self.skip("snapshot_failed:ElevatedTarget");
                 self.emit(AutoStatus::CantEdit("admin app"), None);
                 return;
             }
-            _ => return,
+            Ok(Err(err)) => {
+                tracing::debug!(
+                    reason = %format!("snapshot_failed:{}", bridge_error_kind(&err)),
+                    "auto: skipped"
+                );
+                return;
+            }
+            Err(_) => {
+                self.skip("snapshot_failed:JoinError");
+                return;
+            }
         };
-        if snapshot.read_only || self.superseded(generation) {
+        if snapshot.read_only {
+            self.skip("read_only");
+            return;
+        }
+        if self.superseded(generation) {
+            self.skip("superseded_before_request");
             return;
         }
 
@@ -190,23 +227,49 @@ impl AutoFixController {
         let cloud = readiness.is_cloud();
         match prefs.rules.check(&snapshot.process_name, cloud) {
             Ok(()) => {}
-            Err(Refusal::Unsupported | Refusal::Paused | Refusal::ApiNotAllowed) => return,
+            Err(Refusal::Unsupported) => {
+                self.skip("rule_unsupported");
+                return;
+            }
+            Err(Refusal::Paused) => {
+                self.skip("rule_paused");
+                return;
+            }
+            Err(Refusal::ApiNotAllowed) => {
+                self.skip("rule_api_not_allowed");
+                return;
+            }
         }
         if cloud && !prefs.api_auto_opt_in {
+            self.skip("api_opt_in_off");
             return;
         }
 
         // 3. Find the sentence just written.
-        let Ok(span) = current_sentence(snapshot.paragraph.expose(), snapshot.caret_utf16) else {
-            return;
+        let span = match current_sentence(snapshot.paragraph.expose(), snapshot.caret_utf16) {
+            Ok(s) => s,
+            Err(SentenceError::Empty) => {
+                self.skip("sentence_empty");
+                return;
+            }
+            Err(SentenceError::MidWord) => {
+                self.skip("sentence_mid_word");
+                return;
+            }
+            Err(SentenceError::TooLong) => {
+                self.skip("sentence_too_long");
+                return;
+            }
         };
         if self.was_seen(&span.text) {
+            self.skip("seen_before");
             return;
         }
         let anchor = snapshot.anchor;
 
         // 4. Honest first run: no engine means no checking and no "looks good".
         if !readiness.is_ready() {
+            self.skip("engine_not_ready");
             let first = {
                 let mut inner = self.lock();
                 !std::mem::replace(&mut inner.nudged_setup, true)
@@ -219,6 +282,7 @@ impl AutoFixController {
 
         // 5. Back-off and rate limits.
         if !self.lock().backoff.allows(Instant::now()) {
+            self.skip("backoff");
             return;
         }
         loop {
@@ -228,6 +292,7 @@ impl AutoFixController {
                 Err(wait) => {
                     tokio::time::sleep(wait).await;
                     if self.superseded(generation) {
+                        self.skip("superseded_before_request");
                         return;
                     }
                 }
@@ -247,6 +312,7 @@ impl AutoFixController {
         // 7. Ask the engine for the single primary fix.
         let Ok(request) = AssistRequest::new(Action::Fix, UserText::new(span.text.clone()), None)
         else {
+            self.skip("sentence_empty");
             self.emit(AutoStatus::Idle, anchor);
             return;
         };
@@ -290,16 +356,19 @@ impl AutoFixController {
 
         // 8. Latest wins: more typing means this result is stale.
         if self.superseded(generation) {
+            self.skip("superseded_after_request");
             self.emit(AutoStatus::Idle, anchor);
             return;
         }
 
         if not_english {
+            self.skip("not_english");
             self.remember(&span.text);
             self.emit(AutoStatus::SkippedNotEnglish, anchor);
             return;
         }
         if let Some(msg) = failure {
+            self.skip("request_failed");
             let kind = api_failure_from_message(&msg);
             if let Some(kind) = kind {
                 self.lock().backoff.on_failure(Instant::now(), kind);
@@ -314,13 +383,28 @@ impl AutoFixController {
 
         let Some(fixed) = result else {
             // The engine's answer failed validation. Say nothing rather than claim a result.
+            self.skip("no_result");
             self.remember(&span.text);
             self.emit(AutoStatus::Idle, anchor);
             return;
         };
         self.remember(&span.text);
 
-        match decide(&span.text, &fixed) {
+        let decision = decide(&span.text, &fixed);
+        let decision_kind = match &decision {
+            AutoDecision::LooksGood => "LooksGood",
+            AutoDecision::Apply { .. } => "Apply",
+            AutoDecision::Suggest { .. } => "Suggest",
+        };
+        tracing::info!(
+            ms = started.elapsed().as_millis() as u64,
+            chars = span.text.chars().count(),
+            engine = if cloud { "api" } else { "local" },
+            decision = ?decision_kind,
+            "auto: done"
+        );
+
+        match decision {
             AutoDecision::LooksGood => self.emit(AutoStatus::LooksGood, anchor),
             AutoDecision::Apply { changed_words } => {
                 self.apply(
@@ -362,11 +446,13 @@ impl AutoFixController {
         let fresh = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await;
         let still_same = matches!(&fresh, Ok(Ok(f)) if f.paragraph == snapshot.paragraph);
         if !still_same || self.superseded(generation) {
+            self.skip("field_changed_before_apply");
             self.emit(AutoStatus::Idle, anchor);
             return;
         }
 
         if !snapshot.can_replace_range {
+            self.skip("cant_replace_range");
             self.lock().pending = Some(Pending {
                 snapshot,
                 span,
