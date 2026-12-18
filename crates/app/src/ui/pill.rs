@@ -159,15 +159,20 @@ pub fn size_for(mode: &str, label: &str, action: &str, hover: bool, cloud: bool)
 }
 
 /// Rest-state hover text.
-fn rest_label(prefs: &Prefs, cloud: bool, needs_setup: bool) -> String {
+fn rest_label(prefs: &Prefs, cloud: bool, needs_setup: bool, provider_name: &str) -> String {
     if needs_setup {
         "Set up".to_string()
     } else if !prefs.auto_enabled {
-        "Auto is off".to_string()
+        "Auto off".to_string()
     } else if cloud {
-        "Cloud".to_string()
+        let name = if provider_name.is_empty() {
+            "API"
+        } else {
+            provider_name
+        };
+        format!("Auto on · {name}")
     } else {
-        "Local".to_string()
+        "Auto on · Local".to_string()
     }
 }
 
@@ -223,6 +228,7 @@ pub struct PillUi {
     setup: SetupWindow,
     prefs: Prefs,
     cloud: bool,
+    provider_name: String,
     needs_setup: bool,
     view: PillView,
     hover: bool,
@@ -308,8 +314,25 @@ pub fn post_countdown(progress: f32) {
 }
 
 /// Sends fresh preferences (and the engine kind) to the pill.
-pub fn post_prefs(prefs: Prefs, cloud: bool, needs_setup: bool) {
-    on_ui(move |p| p.set_prefs(prefs, cloud, needs_setup));
+pub fn post_prefs(prefs: Prefs, cloud: bool, needs_setup: bool, provider_name: String) {
+    on_ui(move |p| p.set_prefs(prefs, cloud, needs_setup, provider_name));
+}
+
+/// Shows the "Auto ○" chip for 4 seconds when auto mode is off and the user types.
+pub fn post_auto_off() {
+    on_ui(move |p| {
+        if p.view.mode == "idle" {
+            p.show_view(
+                PillView {
+                    mode: "autooff",
+                    label: "Auto off".to_string(),
+                    action: "",
+                    dwell: Some(Duration::from_secs(4)),
+                },
+                None,
+            );
+        }
+    });
 }
 
 /// Plays a sound cue (respecting the sound setting and rate limit).
@@ -356,6 +379,7 @@ pub fn install(
         setup,
         prefs,
         cloud: false,
+        provider_name: String::new(),
         needs_setup: false,
         view: PillView::idle(),
         hover: false,
@@ -430,10 +454,11 @@ impl PillUi {
         self.pill.window().scale_factor()
     }
 
-    fn set_prefs(&mut self, prefs: Prefs, cloud: bool, needs_setup: bool) {
+    fn set_prefs(&mut self, prefs: Prefs, cloud: bool, needs_setup: bool, provider_name: String) {
         let accent_changed = prefs.accent != self.prefs.accent;
         self.prefs = prefs;
         self.cloud = cloud;
+        self.provider_name = provider_name;
         self.needs_setup = needs_setup;
         if accent_changed {
             self.apply_accent();
@@ -676,7 +701,12 @@ impl PillUi {
         self.working_since = None;
         self.view = PillView::idle();
         self.refresh_visibility();
-        let label = rest_label(&self.prefs, self.cloud, self.needs_setup);
+        let label = rest_label(
+            &self.prefs,
+            self.cloud,
+            self.needs_setup,
+            &self.provider_name,
+        );
         self.pill.set_mode("idle".into());
         self.pill.set_label("".into());
         self.pill.set_action_label("".into());
@@ -786,6 +816,10 @@ impl PillUi {
 
     /// Returns `true` when the click was handled by opening the setup card.
     fn body_clicked(&mut self) -> bool {
+        if self.view.mode == "autooff" {
+            self.rt.send(AppCommand::EnableAutoMode);
+            return true;
+        }
         if self.needs_setup || self.view.mode == "setup" {
             self.open_setup();
             return true;

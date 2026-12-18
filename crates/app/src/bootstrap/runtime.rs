@@ -140,6 +140,8 @@ pub enum AppCommand {
     TogglePill,
     /// Save preferences edited in Settings.
     SavePrefs(Box<handcraft_core::prefs::Prefs>),
+    /// Turn auto mode on from the pill's "Auto ○" chip.
+    EnableAutoMode,
     /// Look up the recommended model for the setup card.
     PrepareSetupCard,
     /// Download the recommended model and make it active.

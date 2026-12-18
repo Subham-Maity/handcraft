@@ -40,9 +40,12 @@ export component MainWindow inherits Window {
     in-out property <float> sound-volume: 50;
     in-out property <int> accent-index: 0;
     in-out property <bool> settings-dirty: false;
+    in-out property <bool> show-api-consent: false;
+    in-out property <string> api-consent-provider: "API";
     callback prefs-changed();
     callback save-prefs();
     callback discard-prefs();
+    callback api-consent-accepted();
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
     callback test-api(int, string, string, string);
@@ -215,5 +218,68 @@ export component MainWindow inherits Window {
         width: 100%;
         height: 100%;
         toasts: root.toasts;
+    }
+
+    if root.show-api-consent: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000.with-alpha(0.55);
+
+        TouchArea {}
+
+        Rectangle {
+            width: 420px;
+            height: 170px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s12;
+                alignment: space-between;
+
+                Text {
+                    text: "Use " + root.api-consent-provider + " for auto mode?";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                Text {
+                    text: "Your text in allowed apps is sent to " + root.api-consent-provider + ".";
+                    font-family: Palette.font-ui;
+                    font-size: Type.body;
+                    color: Palette.ink-2;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    alignment: end;
+
+                    StoneButton {
+                        text: "Not now";
+                        kind: "secondary";
+                        clicked => {
+                            root.show-api-consent = false;
+                        }
+                    }
+
+                    StoneButton {
+                        text: "Yes, in all apps";
+                        kind: "primary";
+                        clicked => {
+                            root.show-api-consent = false;
+                            root.api-consent-accepted();
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -271,6 +271,17 @@ pub async fn handle_connect_api(
         true,
     );
     show_toast(&weak, "API connected", ToastKind::Success);
+    if !state.prefs_now().api_auto_opt_in {
+        let provider = api.provider.display_name().to_string();
+        let weak_consent = weak.clone();
+        // Intentionally ignore: UI event loop may have already exited during shutdown.
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(win) = weak_consent.upgrade() {
+                win.set_api_consent_provider(provider.into());
+                win.set_show_api_consent(true);
+            }
+        });
+    }
 }
 
 /// Disconnects the API, deletes its key from the vault and returns to the local model.

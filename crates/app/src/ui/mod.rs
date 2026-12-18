@@ -179,6 +179,7 @@ pub fn dispatch_command(
             AppCommand::PauseCurrentApp => auto::handle_pause_current_app(state).await,
             AppCommand::TogglePill => auto::handle_toggle_pill(state, main_weak).await,
             AppCommand::SavePrefs(prefs) => auto::handle_save_prefs(state, *prefs).await,
+            AppCommand::EnableAutoMode => auto::handle_enable_auto_mode(state, main_weak).await,
             AppCommand::PrepareSetupCard => auto::handle_prepare_setup(state).await,
             AppCommand::DownloadRecommended => {
                 auto::handle_download_recommended(state, main_weak).await;
@@ -403,6 +404,18 @@ fn wire_callbacks(
             if let Some(win) = weak.upgrade() {
                 win.set_settings_dirty(false);
             }
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak = window.as_weak();
+        let state = Arc::clone(state);
+        window.on_api_consent_accepted(move || {
+            let mut prefs = state.prefs_now();
+            prefs.api_auto_opt_in = true;
+            prefs.rules.api_all_apps = true;
+            rt.send(AppCommand::SavePrefs(Box::new(prefs.clone())));
+            auto::push_prefs(&weak, &prefs);
         });
     }
     {

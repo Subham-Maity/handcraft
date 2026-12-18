@@ -41,7 +41,16 @@ fn needs_setup(state: &AppState) -> bool {
 pub fn publish_prefs(state: &AppState) {
     let prefs = state.prefs_now();
     let readiness = state.readiness();
-    pill::post_prefs(prefs, readiness.is_cloud(), !readiness.is_ready());
+    let provider_name = match &readiness {
+        handcraft_core::engine_config::Readiness::Api { provider } => (*provider).to_string(),
+        _ => String::new(),
+    };
+    pill::post_prefs(
+        prefs,
+        readiness.is_cloud(),
+        !readiness.is_ready(),
+        provider_name,
+    );
 }
 
 /// Builds the controller and starts the typing-pause poller. Runs inside the tokio runtime.
@@ -104,16 +113,11 @@ async fn warm_local_model(state: &AppState) {
 async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
     let mut detector = PauseDetector::default();
     let mut typing = false;
+    let mut autooff_shown = false;
     loop {
-        let enabled = state.prefs_now().auto_enabled;
+        let prefs = state.prefs_now();
+        let enabled = prefs.auto_enabled;
         tokio::time::sleep(if enabled { POLL_ACTIVE } else { POLL_OFF }).await;
-        if !enabled {
-            if typing {
-                typing = false;
-                pill::post_typing(false);
-            }
-            continue;
-        }
         if state.input_is_ours() {
             continue;
         }
@@ -122,9 +126,29 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
         };
-        let long_pause = Duration::from_millis(u64::from(
-            state.prefs_now().auto_pause_ms.clamp(1_500, 10_000),
-        ));
+        if !enabled {
+            if typing {
+                typing = false;
+                pill::post_typing(false);
+            }
+            if idle < SHORT_PAUSE.as_millis() as u64 && !autooff_shown {
+                autooff_shown = true;
+                let bridge = Arc::clone(&state.bridge);
+                let rules = prefs.rules.clone();
+                if let Ok(Ok(snap)) =
+                    tokio::task::spawn_blocking(move || bridge.snapshot_field()).await
+                    && !snap.read_only
+                    && rules.check(&snap.process_name, false).is_ok()
+                {
+                    pill::post_auto_off();
+                }
+            } else if idle >= 4_000 {
+                autooff_shown = false;
+            }
+            continue;
+        }
+        autooff_shown = false;
+        let long_pause = Duration::from_millis(u64::from(prefs.auto_pause_ms.clamp(1_500, 10_000)));
         let idle_dur = Duration::from_millis(idle);
         match detector.observe(idle_dur, long_pause) {
             PauseEvent::Active => {
@@ -224,6 +248,16 @@ pub async fn handle_toggle_pill(state: Arc<AppState>, main: Weak<MainWindow>) {
 pub async fn handle_save_prefs(state: Arc<AppState>, prefs: Prefs) {
     state.set_prefs(prefs);
     publish_prefs(&state);
+}
+
+/// Enables auto mode from the pill's "Auto ○" chip and persists the preference.
+pub async fn handle_enable_auto_mode(state: Arc<AppState>, main: Weak<MainWindow>) {
+    let mut prefs = state.prefs_now();
+    prefs.auto_enabled = true;
+    state.set_prefs(prefs.clone());
+    publish_prefs(&state);
+    push_prefs(&main, &prefs);
+    pill::post_info("Auto mode on".to_string());
 }
 
 /// Shows the setup card's recommendation.
