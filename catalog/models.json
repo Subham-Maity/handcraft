@@ -1,127 +1,123 @@
 {
   "schema_version": 2,
-  "updated": "2026-12-15",
-  "notes": "Data file read at runtime (plan.md §9.1). Only entries with status 'approved' are shown to users, and approval requires quality_eval 'pass' (plan.md §19.2). Every url, size_bytes and sha256 below was read from the Hugging Face API on 2026-12-15 and re-checked with a HEAD request on the pinned resolve URL (HTTP 200, Content-Length = size_bytes, X-Linked-ETag = sha256; docs/research.md §9.4). ram_required_mb values are estimates (file size + about 250 MB for N_CTX 1024 state and buffers) until T0.6 measures them. context_length is informational (the app uses N_CTX 1024); values not read from a card are marked in each entry's notes and are checked from GGUF metadata in T0.5. Formats lfm3_chatml, granite42_chatml and gemma4_turns are kept only for imported GGUFs (plan.md §9.4).",
+  "updated": "2026-12-18",
   "prompt_formats": {
     "qwen35_chatml": {
       "bos": "",
-      "system": ["<|im_start|>system\n", "<|im_end|>\n"],
-      "user": ["<|im_start|>user\n", "<|im_end|>\n"],
-      "assistant_history": ["<|im_start|>assistant\n", "<|im_end|>\n"],
+      "system": [
+        "<|im_start|>system\n",
+        "<|im_end|>\n"
+      ],
+      "user": [
+        "<|im_start|>user\n",
+        "<|im_end|>\n"
+      ],
+      "assistant_history": [
+        "<|im_start|>assistant\n",
+        "<|im_end|>\n"
+      ],
       "generation_prefix": "<|im_start|>assistant\n<think>\n\n</think>\n\n",
-      "stop": ["<|im_end|>"]
+      "stop": [
+        "<|im_end|>"
+      ]
     },
     "lfm2_chatml": {
       "bos": "<|startoftext|>",
-      "system": ["<|im_start|>system\n", "<|im_end|>\n"],
-      "user": ["<|im_start|>user\n", "<|im_end|>\n"],
-      "assistant_history": ["<|im_start|>assistant\n", "<|im_end|>\n"],
+      "system": [
+        "<|im_start|>system\n",
+        "<|im_end|>\n"
+      ],
+      "user": [
+        "<|im_start|>user\n",
+        "<|im_end|>\n"
+      ],
+      "assistant_history": [
+        "<|im_start|>assistant\n",
+        "<|im_end|>\n"
+      ],
       "generation_prefix": "<|im_start|>assistant\n",
-      "stop": ["<|im_end|>"]
+      "stop": [
+        "<|im_end|>"
+      ]
     },
     "chatml_plain": {
       "bos": "",
-      "system": ["<|im_start|>system\n", "<|im_end|>\n"],
-      "user": ["<|im_start|>user\n", "<|im_end|>\n"],
-      "assistant_history": ["<|im_start|>assistant\n", "<|im_end|>\n"],
+      "system": [
+        "<|im_start|>system\n",
+        "<|im_end|>\n"
+      ],
+      "user": [
+        "<|im_start|>user\n",
+        "<|im_end|>\n"
+      ],
+      "assistant_history": [
+        "<|im_start|>assistant\n",
+        "<|im_end|>\n"
+      ],
       "generation_prefix": "<|im_start|>assistant\n",
-      "stop": ["<|im_end|>"]
+      "stop": [
+        "<|im_end|>"
+      ]
     },
     "lfm3_chatml": {
       "bos": "<|startoftext|>",
-      "system": ["<|im_start|>system\n", "<|im_end|>\n"],
-      "user": ["<|im_start|>user\n", "<|im_end|>\n"],
-      "assistant_history": ["<|im_start|>assistant\n<think></think>", "<|im_end|>\n"],
+      "system": [
+        "<|im_start|>system\n",
+        "<|im_end|>\n"
+      ],
+      "user": [
+        "<|im_start|>user\n",
+        "<|im_end|>\n"
+      ],
+      "assistant_history": [
+        "<|im_start|>assistant\n<think></think>",
+        "<|im_end|>\n"
+      ],
       "generation_prefix": "<|im_start|>assistant\n<think></think>",
-      "stop": ["<|im_end|>"]
+      "stop": [
+        "<|im_end|>"
+      ]
     },
     "granite42_chatml": {
       "bos": "",
-      "system": ["<|im_start|>system\n", "<|im_end|>\n"],
-      "user": ["<|im_start|>user\n", "<|im_end|>\n"],
-      "assistant_history": ["<|im_start|>assistant\n<think></think>", "<|im_end|>\n"],
+      "system": [
+        "<|im_start|>system\n",
+        "<|im_end|>\n"
+      ],
+      "user": [
+        "<|im_start|>user\n",
+        "<|im_end|>\n"
+      ],
+      "assistant_history": [
+        "<|im_start|>assistant\n<think></think>",
+        "<|im_end|>\n"
+      ],
       "generation_prefix": "<|im_start|>assistant\n<think></think>",
-      "stop": ["<|im_end|>"]
+      "stop": [
+        "<|im_end|>"
+      ]
     },
     "gemma4_turns": {
       "bos": "<bos>",
-      "system": ["<|turn>system\n", "<turn|>\n"],
-      "user": ["<|turn>user\n", "<turn|>\n"],
-      "assistant_history": ["<|turn>model\n", "<turn|>\n"],
+      "system": [
+        "<|turn>system\n",
+        "<turn|>\n"
+      ],
+      "user": [
+        "<|turn>user\n",
+        "<turn|>\n"
+      ],
+      "assistant_history": [
+        "<|turn>model\n",
+        "<turn|>\n"
+      ],
       "generation_prefix": "<|turn>model\n",
-      "stop": ["<turn|>"]
+      "stop": [
+        "<turn|>"
+      ]
     }
   },
   "models": [
-    {
-      "id": "qwen3.5-0.8b-q4km",
-      "display_name": "Qwen3.5 0.8B",
-      "family": "Qwen3.5",
-      "params": "0.8B",
-      "quant": "Q4_K_M",
-      "file_name": "Qwen3.5-0.8B-Q4_K_M.gguf",
-      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
-      "size_bytes": 532517120,
-      "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
-      "ram_required_mb": 950,
-      "ram_source": "measured",
-      "languages": "English and 200 other languages and dialects (card)",
-      "license": { "name": "Apache-2.0", "url": "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE", "commercial_use": true, "note": "" },
-      "context_length": 262144,
-      "prompt_format": "qwen35_chatml",
-      "architecture_note": "Hybrid Gated DeltaNet + attention (recurrent state); post-trained, non-thinking by default (card)",
-      "quality_eval": "fail",
-      "quality_rank": null,
-      "status": "rejected",
-      "rejected_reason": "Failed T0.8 English quality gate (75.6% greedy, 65.6% sampled, 4/6 J) and slower than Qwen3-0.6B (11.9 vs 25.3 tok/s)",
-      "notes": "Default candidate for 4 GB machines (plan.md D15). Predicted 16.8 tok/s decode on the reference machine (plan.md §14.4)."
-    },
-    {
-      "id": "lfm2.5-350m-q4km",
-      "display_name": "LFM2.5 350M",
-      "family": "LFM2.5",
-      "params": "350M",
-      "quant": "Q4_K_M",
-      "file_name": "LFM2.5-350M-Q4_K_M.gguf",
-      "url": "https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/657e078c94084481950a2d555a941481f715536b/LFM2.5-350M-Q4_K_M.gguf",
-      "size_bytes": 229312224,
-      "sha256": "7e6f72643caafc9a68256686638c4d7916f2cec76d1df478d4c3ddcd95a6aed4",
-      "ram_required_mb": 450,
-      "ram_source": "measured",
-      "languages": "English (other languages per card, not checked)",
-      "license": { "name": "LFM Open License v1.0", "url": "https://huggingface.co/LiquidAI/LFM2-700M/blob/main/LICENSE", "commercial_use": true, "note": "Commercial use only for organisations below USD 10 million annual revenue (section 5); redistribution needs a copy of the license and the notices (section 4)." },
-      "context_length": 128000,
-      "prompt_format": "lfm2_chatml",
-      "architecture_note": "LFM2-family hybrid (short convolutions + attention); no thinking mode",
-      "quality_eval": "fail",
-      "quality_rank": null,
-      "status": "rejected",
-      "rejected_reason": "Failed T0.8 English quality gate (52.2% greedy, 48.9% sampled, 2/6 J)",
-      "notes": "Lightest fallback. Chat template assumed equal to LFM2 (LFM2-350M/700M templates verified identical); T0.5 verifies byte-for-byte. context_length not read from the card; T0.5 reads it from GGUF metadata. License text read from the LFM2-700M repo; the LFM2.5 repo is tagged lfm1.0."
-    },
-    {
-      "id": "smollm2-360m-q4km",
-      "display_name": "SmolLM2 360M Instruct",
-      "family": "SmolLM2",
-      "params": "360M",
-      "quant": "Q4_K_M",
-      "file_name": "SmolLM2-360M-Instruct-Q4_K_M.gguf",
-      "url": "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf",
-      "size_bytes": 270590880,
-      "sha256": "2fa3f013dcdd7b99f9b237717fa0b12d75bbb89984cc1274be1471a465bac9c2",
-      "ram_required_mb": 450,
-      "ram_source": "measured",
-      "languages": "English",
-      "license": { "name": "Apache-2.0", "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct", "commercial_use": true, "note": "" },
-      "context_length": 8192,
-      "prompt_format": "chatml_plain",
-      "architecture_note": "Dense transformer; the template inserts a default system prompt only when none is given (we always send one)",
-      "quality_eval": "fail",
-      "quality_rank": null,
-      "status": "rejected",
-      "rejected_reason": "Failed T0.8 English quality gate (58.9% greedy, 52.2% sampled, 2/6 J)",
-      "notes": "Lightest Apache-2.0 fallback. Quantized by bartowski (the official HuggingFaceTB GGUF repo has only Q8_0). context_length not read from the card; T0.5 reads it from GGUF metadata."
-    },
     {
       "id": "qwen3-0.6b-q4km",
       "display_name": "Qwen3 0.6B",
@@ -135,60 +131,17 @@
       "ram_required_mb": 900,
       "ram_source": "measured",
       "languages": "English (multilingual per card, not checked)",
-      "license": { "name": "Apache-2.0", "url": "https://huggingface.co/Qwen/Qwen3-0.6B", "commercial_use": true, "note": "" },
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Qwen/Qwen3-0.6B",
+        "commercial_use": true,
+        "note": ""
+      },
       "context_length": 40960,
       "prompt_format": "qwen35_chatml",
-      "architecture_note": "Dense transformer; thinking on by default, disabled by the generation prefix <think>\\n\\n</think>\\n\\n (template verified)",
-      "quality_eval": "pass",
       "quality_rank": 2,
       "status": "approved",
-      "notes": "Light fallback. Uses the same non-thinking generation prefix as Qwen3.5 (verified from tokenizer_config.json). context_length not read from the card; T0.5 reads it from GGUF metadata."
-    },
-    {
-      "id": "lfm2-700m-q4km",
-      "display_name": "LFM2 700M",
-      "family": "LFM2",
-      "params": "700M",
-      "quant": "Q4_K_M",
-      "file_name": "LFM2-700M-Q4_K_M.gguf",
-      "url": "https://huggingface.co/LiquidAI/LFM2-700M-GGUF/resolve/fd39e80d7a5ac61494ffff577e61bbbfddbd0d02/LFM2-700M-Q4_K_M.gguf",
-      "size_bytes": 468624320,
-      "sha256": "684e8406dc13321452b3f6aeca432776e2a6a7e1ad6c23f7887b8fe3efbe2efa",
-      "ram_required_mb": 900,
-      "ram_source": "measured",
-      "languages": "English (other languages per card, not checked)",
-      "license": { "name": "LFM Open License v1.0", "url": "https://huggingface.co/LiquidAI/LFM2-700M/blob/main/LICENSE", "commercial_use": true, "note": "Commercial use only for organisations below USD 10 million annual revenue (section 5); redistribution needs a copy of the license and the notices (section 4)." },
-      "context_length": 128000,
-      "prompt_format": "lfm2_chatml",
-      "architecture_note": "LFM2 hybrid (short convolutions + attention); no thinking mode; template verified",
-      "quality_eval": "fail",
-      "quality_rank": null,
-      "status": "rejected",
-      "rejected_reason": "Failed T0.8 English quality gate (71.1% greedy, 67.8% sampled, 3/6 J)",
-      "notes": "4 GB alternative to Qwen3.5 0.8B. context_length not read from the card; T0.5 reads it from GGUF metadata."
-    },
-    {
-      "id": "lfm2.5-1.2b-instruct-q4km",
-      "display_name": "LFM2.5 1.2B Instruct",
-      "family": "LFM2.5",
-      "params": "1.2B",
-      "quant": "Q4_K_M",
-      "file_name": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
-      "url": "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/8ed288026e23958ad9dfa92d53ed773a8eee7125/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
-      "size_bytes": 730895168,
-      "sha256": "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
-      "ram_required_mb": 1400,
-      "ram_source": "measured",
-      "languages": "English (other languages per card, not checked)",
-      "license": { "name": "LFM Open License v1.0", "url": "https://huggingface.co/LiquidAI/LFM2-700M/blob/main/LICENSE", "commercial_use": true, "note": "Commercial use only for organisations below USD 10 million annual revenue (section 5); redistribution needs a copy of the license and the notices (section 4)." },
-      "context_length": 128000,
-      "prompt_format": "lfm2_chatml",
-      "architecture_note": "LFM2-family hybrid (short convolutions + attention); no thinking mode",
-      "quality_eval": "fail",
-      "quality_rank": null,
-      "status": "rejected",
-      "rejected_reason": "Failed T0.8 English quality gate (77.8% greedy, 74.4% sampled, 4/6 J)",
-      "notes": "Upper bound for 4 GB (exactly at RAM_SHARE_MAX 0.25 of 4 GB) and a 6-8 GB option. Predicted 12.3 tok/s on the reference machine, at the MIN_DECODE_TPS edge. Chat template assumed equal to LFM2; T0.5 verifies byte-for-byte. context_length not read from the card; T0.5 reads it from GGUF metadata."
+      "description": "Small and quick. A good fit for older or low-memory PCs."
     },
     {
       "id": "qwen3.5-2b-q4km",
@@ -203,14 +156,17 @@
       "ram_required_mb": 2100,
       "ram_source": "measured",
       "languages": "English and 200 other languages and dialects (card)",
-      "license": { "name": "Apache-2.0", "url": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE", "commercial_use": true, "note": "" },
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE",
+        "commercial_use": true,
+        "note": ""
+      },
       "context_length": 262144,
       "prompt_format": "qwen35_chatml",
-      "architecture_note": "Hybrid Gated DeltaNet + attention (recurrent state); non-thinking by default",
-      "quality_eval": "pass",
       "quality_rank": 1,
       "status": "approved",
-      "notes": "8 GB and up only: fails RAM_SHARE_MAX and MIN_DECODE_TPS on the 4 GB reference machine (predicted 7.0 tok/s)."
+      "description": "Best quality of the built-in models. Needs about 8 GB of RAM or more."
     }
   ]
 }

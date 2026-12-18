@@ -1,4 +1,4 @@
-//! Catalog JSON loading and validation (plan §9.1).
+//! Catalog JSON loading and validation.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -8,7 +8,7 @@ use tracing::warn;
 
 use crate::models::{ModelError, validate_trusted_url};
 
-use super::model::{Catalog, CatalogModel, ModelStatus, PromptFormat, QualityEval};
+use super::model::{Catalog, CatalogModel, ModelStatus, PromptFormat};
 
 const EXPECTED_SCHEMA_VERSION: u32 = 2;
 const EMBEDDED_CATALOG_JSON: &str = include_str!("../../../../catalog/models.json");
@@ -68,7 +68,7 @@ impl Catalog {
         Self::from_json_str(EMBEDDED_CATALOG_JSON)
     }
 
-    /// Parses and validates a `catalog/models.json` string per plan §9.1.
+    /// Parses and validates a `catalog/models.json` string.
     ///
     /// Rejects catalogs whose `schema_version != 2`. Invalid model entries are skipped with `warn!`.
     pub fn from_json_str(json: &str) -> Result<Self, ModelError> {
@@ -157,9 +157,6 @@ fn validate_entry(
     if !formats.contains_key(&entry.prompt_format) {
         return Some("unknown prompt_format");
     }
-    if entry.status == ModelStatus::Approved && entry.quality_eval != QualityEval::Pass {
-        return Some("approved model requires quality_eval == pass");
-    }
     None
 }
 
@@ -172,13 +169,24 @@ fn is_sha256_lower_hex(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Catalog;
+    use crate::catalog::ModelStatus;
 
     #[test]
-    fn repo_catalog_loads_all_candidates_cleanly() {
+    fn repo_catalog_loads_cleanly_with_only_approved_models() {
         let raw = include_str!("../../../../catalog/models.json");
         let catalog = Catalog::from_json_str(raw).expect("catalog should parse");
         assert_eq!(catalog.schema_version, 2);
-        assert_eq!(catalog.models.len(), 7);
-        assert!(catalog.find_model("qwen3.5-0.8b-q4km").is_some());
+        assert_eq!(catalog.models.len(), 2);
+        assert!(
+            catalog
+                .models
+                .iter()
+                .all(|m| m.status == ModelStatus::Approved)
+        );
+        assert!(catalog.find_model("qwen3-0.6b-q4km").is_some());
+        // The shipped file must stay free of internal notes.
+        for banned in ["plan.md", "rejected", "T0.", "notes"] {
+            assert!(!raw.contains(banned), "catalog mentions {banned}");
+        }
     }
 }

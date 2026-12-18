@@ -1,10 +1,10 @@
-//! Integration tests for model catalog loading and validation (plan §9.1).
+//! Integration tests for model catalog loading and validation.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use handcraft_core::catalog::{Catalog, ModelStatus, QualityEval};
+use handcraft_core::catalog::{Catalog, ModelStatus};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -51,7 +51,6 @@ fn embedded_catalog_is_valid() {
     );
     for model in &approved {
         assert_eq!(model.status, ModelStatus::Approved);
-        assert_eq!(model.quality_eval, QualityEval::Pass);
         assert!(catalog.prompt_format(&model.prompt_format).is_some());
     }
 
@@ -80,8 +79,6 @@ fn invalid_url_entry_is_skipped() {
       "license": { "name": "Apache-2.0", "url": "https://example.com/license", "commercial_use": true, "note": "" },
       "context_length": 4096,
       "prompt_format": "chatml_plain",
-      "architecture_note": "Dense",
-      "quality_eval": "pass",
       "quality_rank": 1,
       "status": "approved"
     },
@@ -101,8 +98,6 @@ fn invalid_url_entry_is_skipped() {
       "license": { "name": "Apache-2.0", "url": "https://example.com/license", "commercial_use": true, "note": "" },
       "context_length": 4096,
       "prompt_format": "chatml_plain",
-      "architecture_note": "Dense",
-      "quality_eval": "pass",
       "quality_rank": 2,
       "status": "approved"
     }
@@ -135,8 +130,6 @@ fn unknown_prompt_format_is_skipped() {
       "license": { "name": "Apache-2.0", "url": "https://example.com/license", "commercial_use": true, "note": "" },
       "context_length": 4096,
       "prompt_format": "chatml_plain",
-      "architecture_note": "Dense",
-      "quality_eval": "pass",
       "quality_rank": 1,
       "status": "approved"
     },
@@ -156,8 +149,6 @@ fn unknown_prompt_format_is_skipped() {
       "license": { "name": "Apache-2.0", "url": "https://example.com/license", "commercial_use": true, "note": "" },
       "context_length": 4096,
       "prompt_format": "missing_format",
-      "architecture_note": "Dense",
-      "quality_eval": "pass",
       "quality_rank": 2,
       "status": "approved"
     }
@@ -201,8 +192,6 @@ fn load_from_path_uses_disk_catalog_when_valid() {
       "license": { "name": "Apache-2.0", "url": "https://example.com/license", "commercial_use": true, "note": "" },
       "context_length": 4096,
       "prompt_format": "chatml_plain",
-      "architecture_note": "Dense",
-      "quality_eval": "pass",
       "quality_rank": 1,
       "status": "approved"
     }

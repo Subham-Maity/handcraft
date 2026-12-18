@@ -52,33 +52,21 @@ pub struct SamplingOverride {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RamSource {
-    /// Estimated before Phase 0 measurement.
+    /// Estimated from file size; not yet measured on a reference machine.
     Estimate,
-    /// Measured on hardware / dev-sim.
+    /// Measured on real hardware.
     Measured,
-}
-
-/// Quality evaluation status from T0.8.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QualityEval {
-    /// Not yet evaluated.
-    Untested,
-    /// Passed English greedy + sampled quality gate.
-    Pass,
-    /// Failed English quality gate.
-    Fail,
 }
 
 /// Lifecycle status of a catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelStatus {
-    /// Phase 0 candidate (not shown to end users).
+    /// Candidate (not shown to end users).
     Candidate,
     /// Approved for end users.
     Approved,
-    /// Rejected during Phase 0.
+    /// Rejected after evaluation.
     Rejected,
 }
 
@@ -115,23 +103,16 @@ pub struct CatalogModel {
     pub context_length: u32,
     /// Key into `Catalog.prompt_formats`.
     pub prompt_format: String,
-    /// Short architecture note.
-    pub architecture_note: String,
-    /// Quality evaluation result.
-    pub quality_eval: QualityEval,
-    /// Quality ranking among approved models (`1` = best).
+    /// One-line description shown in the model manager.
+    #[serde(default)]
+    pub description: String,
+    /// Ranking among approved models (`1` = best), used by the recommendation.
     pub quality_rank: Option<u32>,
     /// Approval status.
     pub status: ModelStatus,
-    /// Reason for rejection, when `status == Rejected`.
-    #[serde(default)]
-    pub rejected_reason: Option<String>,
     /// Optional per-model sampling overrides.
     #[serde(default)]
     pub sampling: Option<SamplingOverride>,
-    /// Optional notes.
-    #[serde(default)]
-    pub notes: Option<String>,
 }
 
 /// Parsed and validated model catalog.

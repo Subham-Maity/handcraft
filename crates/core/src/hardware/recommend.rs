@@ -1,4 +1,4 @@
-//! Hardware-based model performance prediction and recommendation (plan §13.2, §13.4).
+//! Hardware-based model performance prediction and recommendation.
 
 use std::cmp::Ordering;
 
@@ -11,13 +11,13 @@ use crate::models::InstalledModel;
 
 use super::probe::HardwareProfile;
 
-/// Prompt token count used when estimating time to first token (plan §13.3).
+/// Prompt token count used when estimating time to first token.
 const BENCH_PROMPT_TOKENS: u32 = 60;
 
 /// Maximum character length allowed for [`Recommendation::reason`].
 const MAX_REASON_CHARS: usize = 110;
 
-/// Measured inference throughput for a specific model on this machine (plan §13.3).
+/// Measured inference throughput for a specific model on this machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelBench {
     /// Catalog model identifier.
@@ -28,7 +28,7 @@ pub struct ModelBench {
     pub decode_tps: f64,
 }
 
-/// Result of hardware-based model recommendation (plan §13.4).
+/// Result of hardware-based model recommendation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recommendation {
     /// Recommended catalog model identifier.
@@ -78,7 +78,7 @@ pub fn predicted_first_token_ms(prefill_tps: f64, decode_tps: f64, prompt_tokens
     }
 }
 
-/// Recommends the best approved catalog model for the host hardware (plan §13.4 rules 1–5).
+/// Recommends the best approved catalog model for the host hardware.
 ///
 /// Returns `None` only when `models` contains no [`ModelStatus::Approved`] entries.
 pub fn recommend_model(
@@ -202,7 +202,7 @@ fn truncate_reason(reason: String) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use crate::catalog::{LicenseInfo, QualityEval, RamSource};
+    use crate::catalog::{LicenseInfo, RamSource};
 
     use super::*;
 
@@ -234,13 +234,10 @@ mod tests {
             },
             context_length: 4096,
             prompt_format: "qwen35_chatml".to_string(),
-            architecture_note: String::new(),
-            quality_eval: QualityEval::Pass,
+            description: String::new(),
             quality_rank,
             status,
-            rejected_reason: None,
             sampling: None,
-            notes: None,
         }
     }
 
@@ -322,7 +319,7 @@ mod tests {
                 false,
             ),
             (
-                "8 GB / AVX2 (per T0.9)",
+                "8 GB / AVX2",
                 profile(8192, true, 30.0),
                 "qwen3-0.6b-q4km",
                 false,

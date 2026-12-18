@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use handcraft_core::catalog::{
-    Catalog, CatalogModel, LicenseInfo, ModelStatus, PromptFormat, QualityEval, RamSource,
+    Catalog, CatalogModel, LicenseInfo, ModelStatus, PromptFormat, RamSource,
 };
 use handcraft_core::db::Db;
 use handcraft_core::hardware::{HardwareError, HardwareInfo, HardwareProbe};
@@ -71,13 +71,10 @@ fn sample_catalog_model(id: &str, payload: &[u8]) -> CatalogModel {
         },
         context_length: 4096,
         prompt_format: "chatml".to_string(),
-        architecture_note: "test".to_string(),
-        quality_eval: QualityEval::Pass,
+        description: String::new(),
         quality_rank: Some(1),
         status: ModelStatus::Approved,
-        rejected_reason: None,
         sampling: None,
-        notes: None,
     }
 }
 

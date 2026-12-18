@@ -4,6 +4,5 @@ pub mod load;
 pub mod model;
 
 pub use model::{
-    Catalog, CatalogModel, LicenseInfo, ModelStatus, PromptFormat, QualityEval, RamSource,
-    SamplingOverride,
+    Catalog, CatalogModel, LicenseInfo, ModelStatus, PromptFormat, RamSource, SamplingOverride,
 };
