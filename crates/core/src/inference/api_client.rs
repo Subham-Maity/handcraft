@@ -3,6 +3,8 @@
 //! When connected to an API provider, [`SwitchableEngine::connect_api`] unloads
 //! the local `llama.cpp` worker so the ~700 MB GGUF model is freed from RAM.
 
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -107,19 +109,16 @@ impl ApiConfig {
     }
 }
 
-/// [`InferenceEngine`] backed by a third-party HTTPS API via `ureq`.
+/// [`InferenceEngine`] backed by a third-party HTTPS API via `curl` subprocesses
+/// (keeps zero HTTP crates in the dependency tree).
 pub struct ApiInferenceEngine {
     config: ApiConfig,
-    agent: ureq::Agent,
 }
 
 impl ApiInferenceEngine {
-    /// Creates a new API engine with a reusable `ureq::Agent` connection pool.
+    /// Creates a new API engine.
     pub fn new(config: ApiConfig) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(30))
-            .build();
-        Self { config, agent }
+        Self { config }
     }
 
     /// Asks the connected API model to recommend the best low-RAM local GGUF model
@@ -142,13 +141,12 @@ impl ApiInferenceEngine {
         user: &str,
         max_tokens: u32,
     ) -> Result<String, InferenceError> {
-        let agent = self.agent.clone();
         let config = self.config.clone();
         let system = system.to_string();
         let user = user.to_string();
 
         tokio::task::spawn_blocking(move || {
-            send_provider_request(&agent, &config, &system, &user, max_tokens)
+            send_provider_request(&config, &system, &user, max_tokens)
         })
         .await
         .map_err(|e| InferenceError::WorkerCrashed(format!("API task join error: {e}")))?
@@ -341,25 +339,24 @@ fn format_prompt(action: &PromptAction, segments: &[TextSegment]) -> (String, St
 }
 
 fn send_provider_request(
-    agent: &ureq::Agent,
     config: &ApiConfig,
     system: &str,
     user: &str,
     max_tokens: u32,
 ) -> Result<String, InferenceError> {
     let key = config.api_key.as_str();
-    let resp_json: Value = match config.provider {
+    let (url, headers, body) = match config.provider {
         ApiProvider::Gemini => {
             let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-                config.model, key
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+                config.model
             );
             let body = json!({
                 "systemInstruction": { "parts": [{ "text": system }] },
                 "contents": [{ "parts": [{ "text": user }] }],
                 "generationConfig": { "maxOutputTokens": max_tokens }
             });
-            post_json(agent.post(&url), body)?
+            (url, vec![("x-goog-api-key", key.to_string())], body)
         }
         ApiProvider::Claude => {
             let body = json!({
@@ -368,13 +365,14 @@ fn send_provider_request(
                 "system": system,
                 "messages": [{ "role": "user", "content": user }]
             });
-            post_json(
-                agent
-                    .post("https://api.anthropic.com/v1/messages")
-                    .set("x-api-key", key)
-                    .set("anthropic-version", "2023-06-01"),
+            (
+                "https://api.anthropic.com/v1/messages".to_string(),
+                vec![
+                    ("x-api-key", key.to_string()),
+                    ("anthropic-version", "2023-06-01".to_string()),
+                ],
                 body,
-            )?
+            )
         }
         ApiProvider::DeepSeek | ApiProvider::OpenAi | ApiProvider::Nemotron | ApiProvider::Grok => {
             let url = match config.provider {
@@ -392,26 +390,62 @@ fn send_provider_request(
                     { "role": "user", "content": user }
                 ]
             });
-            post_json(
-                agent
-                    .post(url)
-                    .set("Authorization", &format!("Bearer {key}")),
+            (
+                url.to_string(),
+                vec![("Authorization", format!("Bearer {key}"))],
                 body,
-            )?
+            )
         }
     };
 
+    let resp_json = post_json_curl(&url, &headers, &body)?;
     extract_text(config.provider, &resp_json)
 }
 
-fn post_json(req: ureq::Request, body: Value) -> Result<Value, InferenceError> {
-    let resp = req
-        .send_json(body)
-        .map_err(|e| InferenceError::WorkerError {
+fn post_json_curl(
+    url: &str,
+    headers: &[(&str, String)],
+    body: &Value,
+) -> Result<Value, InferenceError> {
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--fail-with-body",
+        "-X",
+        "POST",
+        url,
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    for (k, v) in headers {
+        cmd.arg("-H").arg(format!("{k}: {v}"));
+    }
+    cmd.args(["--data-binary", "@-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let payload = serde_json::to_vec(body)
+            .map_err(|e| InferenceError::Protocol(format!("JSON encode error: {e}")))?;
+        stdin.write_all(&payload)?;
+    }
+
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        let msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InferenceError::WorkerError {
             code: "api_http_error".to_string(),
-            message: e.to_string(),
-        })?;
-    resp.into_json::<Value>()
+            message: if msg.is_empty() {
+                String::from_utf8_lossy(&output.stdout).trim().to_string()
+            } else {
+                msg
+            },
+        });
+    }
+
+    serde_json::from_slice::<Value>(&output.stdout)
         .map_err(|e| InferenceError::Protocol(format!("Invalid API JSON: {e}")))
 }
 
