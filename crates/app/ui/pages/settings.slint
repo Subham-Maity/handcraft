@@ -1,5 +1,6 @@
 import { CheckBox, ComboBox, LineEdit, Button, Slider, ScrollView } from "std-widgets.slint";
 import { Palette, Type, Space } from "../theme.slint";
+import { StoneButton } from "../components/buttons.slint";
 
 export component SettingsPage inherits Rectangle {
     in-out property <bool> run-on-startup: false;
@@ -22,7 +23,10 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> sound-enabled: true;
     in-out property <float> sound-volume: 50;
     in-out property <int> accent-index: 0;
+    in-out property <bool> dirty: false;
     callback prefs-changed();
+    callback save-clicked();
+    callback discard-clicked();
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
     callback test-api(int, string, string, string);
@@ -48,8 +52,19 @@ export component SettingsPage inherits Rectangle {
 
     background: transparent;
 
-    ScrollView {
+    FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "s" || event.text == "S") && root.dirty) {
+                root.save-clicked();
+                return accept;
+            }
+            return reject;
+        }
+
     VerticalLayout {
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
         padding: Space.s16;
         spacing: Space.s16;
         alignment: start;
@@ -208,14 +223,14 @@ export component SettingsPage inherits Rectangle {
                 CheckBox {
                     text: "Fix the sentence I just wrote, quietly, when I pause";
                     checked <=> root.auto-enabled;
-                    toggled => { root.prefs-changed(); }
+                    toggled => { root.dirty = true; }
                 }
 
                 CheckBox {
                     text: "Let auto mode send sentences to my API provider";
                     enabled: root.api-connected;
                     checked <=> root.api-auto-opt-in;
-                    toggled => { root.prefs-changed(); }
+                    toggled => { root.dirty = true; }
                 }
 
                 Text {
@@ -230,7 +245,7 @@ export component SettingsPage inherits Rectangle {
                     text: "Allow the API in every app";
                     enabled: root.api-connected && root.api-auto-opt-in;
                     checked <=> root.api-all-apps;
-                    toggled => { root.prefs-changed(); }
+                    toggled => { root.dirty = true; }
                 }
 
                 Text {
@@ -243,7 +258,7 @@ export component SettingsPage inherits Rectangle {
                     enabled: root.api-connected && root.api-auto-opt-in && !root.api-all-apps;
                     placeholder-text: "winword.exe, notepad.exe";
                     text <=> root.api-allowed-apps;
-                    edited => { root.prefs-changed(); }
+                    edited => { root.dirty = true; }
                 }
 
                 Text {
@@ -255,7 +270,7 @@ export component SettingsPage inherits Rectangle {
                 LineEdit {
                     placeholder-text: "code.exe";
                     text <=> root.blocked-apps;
-                    edited => { root.prefs-changed(); }
+                    edited => { root.dirty = true; }
                 }
 
                 Text {
@@ -290,13 +305,13 @@ export component SettingsPage inherits Rectangle {
                 CheckBox {
                     text: "Hide the pill completely (Ctrl+Alt+H brings it back)";
                     checked <=> root.pill-hidden;
-                    toggled => { root.prefs-changed(); }
+                    toggled => { root.dirty = true; }
                 }
 
                 CheckBox {
                     text: "Play soft sounds";
                     checked <=> root.sound-enabled;
-                    toggled => { root.prefs-changed(); }
+                    toggled => { root.dirty = true; }
                 }
 
                 HorizontalLayout {
@@ -313,7 +328,7 @@ export component SettingsPage inherits Rectangle {
                         maximum: 100;
                         enabled: root.sound-enabled;
                         value <=> root.sound-volume;
-                        released(v) => { root.prefs-changed(); }
+                        released(v) => { root.dirty = true; }
                     }
                 }
 
@@ -329,7 +344,7 @@ export component SettingsPage inherits Rectangle {
                     ComboBox {
                         model: ["Lavender and mint", "Dusk", "Sage"];
                         current-index <=> root.accent-index;
-                        selected(v) => { root.prefs-changed(); }
+                        selected(v) => { root.dirty = true; }
                     }
                 }
 
@@ -427,6 +442,54 @@ export component SettingsPage inherits Rectangle {
                     font-size: Type.caption;
                     color: Palette.ink-2;
                     wrap: word-wrap;
+                }
+            }
+        }
+    }
+    }
+
+        // Sticky footer bar
+        Rectangle {
+            height: 56px;
+            background: Palette.stone-900;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            HorizontalLayout {
+                padding-left: Space.s16;
+                padding-right: Space.s16;
+                spacing: Space.s12;
+                alignment: space-between;
+
+                Text {
+                    text: root.dirty ? "Unsaved changes" : "All changes saved ✓";
+                    font-family: Palette.font-ui;
+                    font-size: Type.body;
+                    color: root.dirty ? Palette.signal : Palette.ink-2;
+                    vertical-alignment: center;
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    alignment: end;
+
+                    StoneButton {
+                        text: "Discard";
+                        kind: "secondary";
+                        enabled: root.dirty;
+                        clicked => {
+                            root.discard-clicked();
+                        }
+                    }
+
+                    StoneButton {
+                        text: "Save";
+                        kind: "primary";
+                        enabled: root.dirty;
+                        clicked => {
+                            root.save-clicked();
+                        }
+                    }
                 }
             }
         }

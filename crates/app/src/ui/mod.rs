@@ -377,6 +377,29 @@ fn wire_callbacks(
     }
     {
         let rt = Rc::clone(rt);
+        let weak = window.as_weak();
+        let state = Arc::clone(state);
+        window.on_save_prefs(move || {
+            if let Some(win) = weak.upgrade() {
+                let prefs = auto::prefs_from_window(&win, &state.prefs_now());
+                rt.send(AppCommand::SavePrefs(Box::new(prefs)));
+                win.set_settings_dirty(false);
+                toast::show_toast(&weak, "Settings saved", toast::ToastKind::Success);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = Arc::clone(state);
+        window.on_discard_prefs(move || {
+            auto::push_prefs(&weak, &state.prefs_now());
+            if let Some(win) = weak.upgrade() {
+                win.set_settings_dirty(false);
+            }
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
         window.on_toggle_run_on_startup(move |enabled| {
             rt.send(AppCommand::SetRunOnStartup { enabled });
         });
