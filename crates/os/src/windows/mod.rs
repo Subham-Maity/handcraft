@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+pub mod activity;
 pub mod autostart;
 pub mod bridge;
 pub mod clipboard;

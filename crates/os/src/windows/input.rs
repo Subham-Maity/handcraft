@@ -15,6 +15,7 @@ const MODIFIER_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
 const VK_A: VIRTUAL_KEY = 0x41;
 const VK_C: VIRTUAL_KEY = 0x43;
 const VK_V: VIRTUAL_KEY = 0x56;
+const VK_Z: VIRTUAL_KEY = 0x5A;
 
 /// Polls until all modifier keys (Ctrl, Shift, Alt, Win) are released, up to 500 ms.
 pub fn wait_for_modifiers_release() {
@@ -52,6 +53,11 @@ pub fn send_ctrl_c() -> bool {
 /// Sends `Ctrl+A` using `SendInput`.
 pub fn send_ctrl_a() -> bool {
     send_ctrl_combo(VK_A)
+}
+
+/// Sends `Ctrl+Z` using `SendInput`.
+pub fn send_ctrl_z() -> bool {
+    send_ctrl_combo(VK_Z)
 }
 
 /// Sends `Ctrl+V` using `SendInput`.

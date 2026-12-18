@@ -23,7 +23,7 @@ use crate::text::UserText;
 
 use super::limiter::{Backoff, RateLimiter};
 use super::rules::{AutoStatus, Refusal};
-use super::sentence::{SentenceSpan, current_sentence};
+use super::sentence::{SentenceSpan, current_sentence, slice_utf16};
 use super::trust::{AutoDecision, decide};
 
 /// Longest time one auto request may take.
@@ -399,11 +399,31 @@ impl AutoFixController {
         span: &SentenceSpan,
         replacement: &str,
     ) -> Result<ReplaceOutcome, BridgeError> {
+        // A caret inside the sentence would jump to its end after a paste: don't edit.
+        if snapshot.caret_utf16 < span.end_utf16 {
+            return Err(BridgeError::UnsupportedTarget(
+                "caret inside sentence".to_string(),
+            ));
+        }
+        // Take the whitespace between the sentence and the caret along, so the caret
+        // lands where the person left it.
+        let tail = if snapshot.caret_utf16 > span.end_utf16 {
+            slice_utf16(
+                snapshot.paragraph.expose(),
+                span.end_utf16,
+                snapshot.caret_utf16,
+            )
+            .filter(|t| t.chars().all(char::is_whitespace))
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let bridge = Arc::clone(&self.deps.bridge);
         let snapshot = snapshot.clone();
-        let (start, end) = (span.start_utf16, span.end_utf16);
-        let expected = span.text.clone();
-        let replacement = replacement.to_string();
+        let start = span.start_utf16;
+        let end = span.end_utf16 + tail.encode_utf16().count();
+        let expected = format!("{}{tail}", span.text);
+        let replacement = format!("{replacement}{tail}");
         tokio::task::spawn_blocking(move || {
             bridge.replace_range(&snapshot, start, end, &expected, &replacement)
         })
@@ -658,8 +678,8 @@ mod tests {
         assert_eq!(
             r.bridge.replaced.lock().expect("l").as_slice(),
             [(
-                "i recieved your mesage yesterday.".to_string(),
-                "I received your message yesterday.".to_string()
+                "i recieved your mesage yesterday. ".to_string(),
+                "I received your message yesterday. ".to_string()
             )]
         );
         assert_eq!(

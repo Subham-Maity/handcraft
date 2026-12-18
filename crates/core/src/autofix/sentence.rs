@@ -202,3 +202,47 @@ mod tests {
         assert_eq!(s.text, "The value is 3.5 percent");
     }
 }
+
+/// Returns the part of `text` between two UTF-16 offsets, or `None` if either offset is
+/// out of range or falls inside a surrogate pair.
+pub fn slice_utf16(text: &str, start: usize, end: usize) -> Option<String> {
+    if start > end {
+        return None;
+    }
+    let mut off = 0usize;
+    let mut out = String::new();
+    let mut started = start == 0;
+    for c in text.chars() {
+        if off == start {
+            started = true;
+        }
+        if off == end {
+            return started.then_some(out);
+        }
+        if started {
+            out.push(c);
+        }
+        off += c.len_utf16();
+        if off > end {
+            return None;
+        }
+    }
+    if off == start {
+        started = true;
+    }
+    (off == end && started).then_some(out)
+}
+
+#[cfg(test)]
+mod slice_tests {
+    use super::slice_utf16;
+
+    #[test]
+    fn slices_by_utf16_offsets() {
+        assert_eq!(slice_utf16("ab😀cd", 2, 4).as_deref(), Some("😀"));
+        assert_eq!(slice_utf16("abc", 1, 3).as_deref(), Some("bc"));
+        assert_eq!(slice_utf16("abc", 3, 3).as_deref(), Some(""));
+        assert_eq!(slice_utf16("ab😀", 3, 4), None);
+        assert_eq!(slice_utf16("abc", 2, 9), None);
+    }
+}

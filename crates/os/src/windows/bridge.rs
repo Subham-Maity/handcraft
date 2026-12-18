@@ -4,13 +4,15 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use handcraft_core::bridge::{
-    BridgeError, CaptureMethod, CaptureTarget, CapturedText, CopyReason, ReplaceOutcome, TextBridge,
+    BridgeError, CaptureMethod, CaptureTarget, CapturedText, CopyReason, FieldSnapshot,
+    ReplaceOutcome, TextBridge,
 };
 use handcraft_core::text::UserText;
 use tracing::warn;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
+use super::activity;
 use super::clipboard::{
     ClipboardSnapshot, read_unicode_text, sequence_number, wait_for_sequence_change,
     write_unicode_text,
@@ -19,8 +21,13 @@ use super::focus::{
     cursor_anchor_rect, focus_window_and_wait, foreground_external_window, gui_caret_rect,
     is_process_elevated_above_self, is_terminal_class, is_win32_edit_password, window_class_name,
 };
-use super::input::{send_ctrl_a, send_ctrl_c, send_ctrl_v, wait_for_modifiers_release};
-use super::uia::{UiaFocusInfo, focused_runtime_id_matches, init_uiautomation, inspect_focused};
+use super::input::{
+    send_ctrl_a, send_ctrl_c, send_ctrl_v, send_ctrl_z, wait_for_modifiers_release,
+};
+use super::uia::{
+    UiaFocusInfo, focused_runtime_id_matches, init_uiautomation, inspect_focused,
+    select_in_paragraph, snapshot_paragraph,
+};
 
 const DEFAULT_PASTE_SETTLE: Duration = Duration::from_millis(150);
 const UIA_CALL_TIMEOUT: Duration = Duration::from_millis(300);
@@ -38,6 +45,18 @@ enum BridgeJob {
     Copy {
         text: String,
         reply: mpsc::Sender<Result<(), BridgeError>>,
+    },
+    Snapshot {
+        reply: mpsc::Sender<Result<FieldSnapshot, BridgeError>>,
+    },
+    ReplaceRange {
+        snapshot: Box<FieldSnapshot>,
+        start: usize,
+        end: usize,
+        expected: String,
+        replacement: String,
+        settle: Duration,
+        reply: mpsc::Sender<Result<ReplaceOutcome, BridgeError>>,
     },
 }
 
@@ -109,6 +128,55 @@ impl TextBridge for WindowsTextBridge {
             .map_err(|_| BridgeError::Os("hc-bridge thread stopped".to_string()))?
     }
 
+    fn snapshot_field(&self) -> Result<FieldSnapshot, BridgeError> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(BridgeJob::Snapshot { reply: reply_tx })
+            .map_err(|_| BridgeError::Os("hc-bridge thread stopped".to_string()))?;
+        match reply_rx.recv_timeout(UIA_CALL_TIMEOUT + Duration::from_secs(1)) {
+            Ok(res) => res,
+            Err(_) => Err(BridgeError::Timeout("reading the text box")),
+        }
+    }
+
+    fn replace_range(
+        &self,
+        snapshot: &FieldSnapshot,
+        start_utf16: usize,
+        end_utf16: usize,
+        expected: &str,
+        replacement: &str,
+    ) -> Result<ReplaceOutcome, BridgeError> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(BridgeJob::ReplaceRange {
+                snapshot: Box::new(snapshot.clone()),
+                start: start_utf16,
+                end: end_utf16,
+                expected: expected.to_string(),
+                replacement: replacement.to_string(),
+                settle: self.paste_settle,
+                reply: reply_tx,
+            })
+            .map_err(|_| BridgeError::Os("hc-bridge thread stopped".to_string()))?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(|_| BridgeError::Timeout("editing the text box"))?
+    }
+
+    fn undo_last_edit(&self) -> Result<(), BridgeError> {
+        wait_for_modifiers_release();
+        if send_ctrl_z() {
+            Ok(())
+        } else {
+            Err(BridgeError::Os("SendInput Ctrl+Z failed".to_string()))
+        }
+    }
+
+    fn idle_millis(&self) -> Option<u64> {
+        activity::idle_millis()
+    }
+
     fn copy_to_clipboard(&self, text: &str) -> Result<(), BridgeError> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
@@ -173,6 +241,32 @@ fn bridge_thread_loop(
             }
             BridgeJob::Copy { text, reply } => {
                 let res = write_unicode_text(&text, false).map(|_| ());
+                // Intentionally ignore: caller may have dropped receiver.
+                let _ = reply.send(res);
+            }
+            BridgeJob::Snapshot { reply } => {
+                let res = handle_snapshot(&uia);
+                // Intentionally ignore: caller may have timed out and dropped receiver.
+                let _ = reply.send(res);
+            }
+            BridgeJob::ReplaceRange {
+                snapshot,
+                start,
+                end,
+                expected,
+                replacement,
+                settle,
+                reply,
+            } => {
+                let res = handle_replace_range(
+                    &uia,
+                    &snapshot,
+                    start,
+                    end,
+                    &expected,
+                    &replacement,
+                    settle,
+                );
                 // Intentionally ignore: caller may have dropped receiver.
                 let _ = reply.send(res);
             }
@@ -354,5 +448,77 @@ fn handle_replace(
         warn!(error = %err, "failed to restore clipboard after paste");
     }
 
+    Ok(ReplaceOutcome::Replaced)
+}
+
+fn handle_snapshot(uia: &uiautomation::UIAutomation) -> Result<FieldSnapshot, BridgeError> {
+    let (hwnd, pid) = foreground_external_window()?;
+    if is_process_elevated_above_self(pid)? {
+        return Err(BridgeError::ElevatedTarget);
+    }
+    let class_name = window_class_name(hwnd);
+    if is_terminal_class(&class_name) {
+        return Err(BridgeError::UnsupportedTarget("terminal".to_string()));
+    }
+    if is_win32_edit_password(hwnd) {
+        return Err(BridgeError::PasswordField);
+    }
+
+    let info = snapshot_paragraph(uia)?;
+    let process_name = activity::process_name(pid).unwrap_or_default();
+    let anchor = gui_caret_rect(hwnd).or(info.anchor);
+    Ok(FieldSnapshot {
+        target: CaptureTarget {
+            window_id: hwnd as usize as u64,
+            process_id: pid,
+            element_runtime_id: info.runtime_id,
+            selected_all: false,
+        },
+        process_name,
+        paragraph: UserText::new(info.paragraph),
+        caret_utf16: info.caret_utf16,
+        anchor,
+        read_only: info.read_only,
+        can_replace_range: true,
+    })
+}
+
+fn handle_replace_range(
+    uia: &uiautomation::UIAutomation,
+    snapshot: &FieldSnapshot,
+    start: usize,
+    end: usize,
+    expected: &str,
+    replacement: &str,
+    settle: Duration,
+) -> Result<ReplaceOutcome, BridgeError> {
+    // The pill never takes focus, so the target must still be the foreground window.
+    let (hwnd, _) = foreground_external_window()?;
+    if hwnd as usize as u64 != snapshot.target.window_id {
+        return Err(BridgeError::Stale);
+    }
+    if let Some(ref id) = snapshot.target.element_runtime_id
+        && !focused_runtime_id_matches(uia, id)
+    {
+        return Err(BridgeError::Stale);
+    }
+
+    select_in_paragraph(uia, snapshot.paragraph.expose(), start, end, expected)?;
+
+    // Paste over the selection so the app's own undo (Ctrl+Z) restores the old text.
+    wait_for_modifiers_release();
+    let saved = ClipboardSnapshot::capture()?;
+    let seq_ours = write_unicode_text(replacement, true)?;
+    if !send_ctrl_v() {
+        // Intentionally ignore: best-effort clipboard restore after a failed paste.
+        let _ = saved.restore();
+        return Err(BridgeError::Os("SendInput Ctrl+V failed".to_string()));
+    }
+    std::thread::sleep(settle);
+    if sequence_number() == seq_ours
+        && let Err(err) = saved.restore()
+    {
+        warn!(error = %err, "failed to restore clipboard after auto replace");
+    }
     Ok(ReplaceOutcome::Replaced)
 }

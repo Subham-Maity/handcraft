@@ -11,5 +11,7 @@ pub use controller::{AutoDeps, AutoFixController, StatusSink};
 pub use limiter::{Backoff, RateLimiter};
 pub use pause::{DEFAULT_PAUSE, PauseDetector, PauseEvent, SENTENCE_END_PAUSE};
 pub use rules::{AppRules, AutoStatus, Refusal};
-pub use sentence::{MAX_AUTO_SENTENCE_CHARS, SentenceError, SentenceSpan, current_sentence};
+pub use sentence::{
+    MAX_AUTO_SENTENCE_CHARS, SentenceError, SentenceSpan, current_sentence, slice_utf16,
+};
 pub use trust::{AutoDecision, changed_words, decide};

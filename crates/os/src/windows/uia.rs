@@ -2,6 +2,7 @@
 
 use handcraft_core::bridge::{BridgeError, ScreenRect};
 use uiautomation::patterns::{UITextPattern, UIValuePattern};
+use uiautomation::types::{TextPatternRangeEndpoint, TextUnit};
 use uiautomation::{UIAutomation, UIElement};
 
 /// Result of inspecting the currently focused element via UI Automation.
@@ -114,4 +115,150 @@ fn detect_read_only(_uia: &UIAutomation, element: &UIElement) -> bool {
     }
 
     false
+}
+
+/// Longest paragraph auto mode reads, in UTF-16 units.
+const MAX_PARAGRAPH_UNITS: i32 = 4_000;
+
+/// The paragraph around the caret, read through UI Automation only.
+pub struct ParagraphInfo {
+    /// Paragraph text.
+    pub paragraph: String,
+    /// Caret offset inside the paragraph, UTF-16 code units.
+    pub caret_utf16: usize,
+    /// Control rectangle in physical pixels.
+    pub anchor: Option<ScreenRect>,
+    /// Whether the control looks read-only.
+    pub read_only: bool,
+    /// UIA runtime id of the focused element.
+    pub runtime_id: Option<Vec<i32>>,
+}
+
+fn caret_paragraph(
+    text_pat: &UITextPattern,
+) -> Result<(uiautomation::patterns::UITextRange, String), BridgeError> {
+    let sel = text_pat
+        .get_selection()
+        .map_err(|e| BridgeError::Os(format!("get_selection: {e}")))?;
+    let range = sel.into_iter().next().ok_or(BridgeError::NoFocusedText)?;
+    // A real selection means the person is working on it; auto mode stays out.
+    let selected = range.get_text(1).unwrap_or_default();
+    if !selected.is_empty() {
+        return Err(BridgeError::NoFocusedText);
+    }
+    range
+        .expand_to_enclosing_unit(TextUnit::Paragraph)
+        .map_err(|e| BridgeError::Os(format!("expand paragraph: {e}")))?;
+    let text = range
+        .get_text(MAX_PARAGRAPH_UNITS)
+        .map_err(|e| BridgeError::Os(format!("paragraph text: {e}")))?;
+    if text.encode_utf16().count() >= MAX_PARAGRAPH_UNITS as usize {
+        return Err(BridgeError::UnsupportedTarget("long paragraph".to_string()));
+    }
+    Ok((range, text))
+}
+
+/// Reads the paragraph and caret offset of the focused text control without touching the
+/// clipboard or sending keys.
+pub fn snapshot_paragraph(uia: &UIAutomation) -> Result<ParagraphInfo, BridgeError> {
+    let element = uia
+        .get_focused_element()
+        .map_err(|e| BridgeError::Os(format!("get_focused_element: {e}")))?;
+    if element.is_password().unwrap_or(false) {
+        return Err(BridgeError::PasswordField);
+    }
+    let text_pat = element
+        .get_pattern::<UITextPattern>()
+        .map_err(|_| BridgeError::UnsupportedTarget("no text pattern".to_string()))?;
+
+    let (para, text) = caret_paragraph(&text_pat)?;
+
+    // A second range that runs from the paragraph start to the caret gives the offset.
+    let sel = text_pat
+        .get_selection()
+        .map_err(|e| BridgeError::Os(format!("get_selection: {e}")))?;
+    let pre = sel.into_iter().next().ok_or(BridgeError::NoFocusedText)?;
+    pre.move_endpoint_by_range(
+        TextPatternRangeEndpoint::Start,
+        &para,
+        TextPatternRangeEndpoint::Start,
+    )
+    .map_err(|e| BridgeError::Os(format!("caret offset: {e}")))?;
+    let before = pre
+        .get_text(MAX_PARAGRAPH_UNITS)
+        .map_err(|e| BridgeError::Os(format!("caret text: {e}")))?;
+
+    Ok(ParagraphInfo {
+        paragraph: text,
+        caret_utf16: before.encode_utf16().count(),
+        anchor: element_rect(&element),
+        read_only: detect_read_only(uia, &element),
+        runtime_id: element.get_runtime_id().ok(),
+    })
+}
+
+/// Selects `start..end` (UTF-16 offsets of the paragraph at the caret) after checking that the
+/// paragraph is still `expected_paragraph` and the selected text is `expected_text`.
+pub fn select_in_paragraph(
+    uia: &UIAutomation,
+    expected_paragraph: &str,
+    start: usize,
+    end: usize,
+    expected_text: &str,
+) -> Result<(), BridgeError> {
+    let element = uia
+        .get_focused_element()
+        .map_err(|e| BridgeError::Os(format!("get_focused_element: {e}")))?;
+    let text_pat = element
+        .get_pattern::<UITextPattern>()
+        .map_err(|_| BridgeError::UnsupportedTarget("no text pattern".to_string()))?;
+    let (para, text) = caret_paragraph(&text_pat)?;
+    if text != expected_paragraph {
+        return Err(BridgeError::Stale);
+    }
+
+    let sel = text_pat
+        .get_selection()
+        .map_err(|e| BridgeError::Os(format!("get_selection: {e}")))?;
+    let target = sel.into_iter().next().ok_or(BridgeError::NoFocusedText)?;
+    // Collapse the range to the paragraph start, then grow it to the wanted span.
+    let os = |e: uiautomation::Error| BridgeError::Os(format!("select range: {e}"));
+    target
+        .move_endpoint_by_range(
+            TextPatternRangeEndpoint::Start,
+            &para,
+            TextPatternRangeEndpoint::Start,
+        )
+        .map_err(os)?;
+    target
+        .move_endpoint_by_range(
+            TextPatternRangeEndpoint::End,
+            &para,
+            TextPatternRangeEndpoint::Start,
+        )
+        .map_err(os)?;
+    let to_i32 = |n: usize| i32::try_from(n).map_err(|_| BridgeError::Stale);
+    let moved_end = target
+        .move_endpoint_by_unit(
+            TextPatternRangeEndpoint::End,
+            TextUnit::Character,
+            to_i32(end)?,
+        )
+        .map_err(os)?;
+    let moved_start = target
+        .move_endpoint_by_unit(
+            TextPatternRangeEndpoint::Start,
+            TextUnit::Character,
+            to_i32(start)?,
+        )
+        .map_err(os)?;
+    if moved_end != to_i32(end)? || moved_start != to_i32(start)? {
+        return Err(BridgeError::Stale);
+    }
+    let selected = target.get_text(-1).map_err(os)?;
+    if selected != expected_text {
+        return Err(BridgeError::Stale);
+    }
+    target.select().map_err(os)?;
+    Ok(())
 }
