@@ -397,6 +397,15 @@ Settings surface (kept tiny): Auto mode on/off; Engine Local/API; "Use auto mode
 | D10 | API key lives only in the OS vault | Settings table and argv are visible to other software |
 | D11 | Hinglish and any non-English text is skipped | Existing language gate; fixing is unsafe without a reliable model |
 | D12 | Version 0.2.0 for this release (minor) | New feature set + redesign; 0.1.0 never had a published release |
+| D13 | Glass is simulated (tint, soft edge highlight, no live backdrop blur) | A DWM backdrop is a rectangle with fixed corner radii and cannot follow a morphing pill; Windows 10 acrylic lags on drag. The tint is opaque enough to read on any page. The `glass` preference is reserved |
+| D14 | The resting thread sits on a faint glass capsule (36x10, thread 3 px dots) | Screenshots showed pale dots vanishing on white pages; the capsule also gives a hover target |
+| D15 | No continuous breathing animation at rest | A permanent animation keeps the renderer awake; idle CPU must stay near zero. Rest is static; motion only happens on state changes |
+| D16 | `Tab` accepts a suggestion only while one is showing (registered then released) | A permanent global Tab hook would break Tab everywhere. Global `Esc` is not captured: typing again dismisses a suggestion |
+| D17 | The in-field stitch only draws when the app reports a real caret rectangle | UI Automation does not give a trustworthy rectangle in every app; a thread in the wrong place is worse than none, so the pill alone carries the feedback |
+| D18 | Per-app pause is a hotkey (`Ctrl+Alt+P`) plus lists in Settings | The foreground app is only known while the person is still in it; a tray click would already have moved focus |
+| D19 | Pill size is set by the app per state, and a shrink waits 300 ms | The window must be big enough for the morph; sizing it once per state avoids a large transparent window that would eat clicks |
+| D20 | Linux and macOS release jobs are optional and cannot block the Windows release | Windows is the only supported platform for this release |
+| D21 | Release workflow publishes as a draft, uploads every asset, then un-drafts | A release is never visible half-uploaded |
 
 ---
 
@@ -410,4 +419,15 @@ Settings surface (kept tiny): Auto mode on/off; Engine Local/API; "Use auto mode
 
 ### Self-review log (filled during P10)
 
-See the end of this file for the screenshots and findings once built.
+Method: the app was run for real (debug build, scratch data dir), the pill states were cycled and captured at 1x scale on a 1920x1080 screen, and the crops were compared with the wireframes in section 4 and the tokens in section 3.
+
+Findings and fixes:
+
+1. **Resting thread vanished on white pages** - added a faint glass capsule behind it (D14).
+2. **Pill clipped by the screen edge when it grew** - placement now keeps a home position and pulls the window inside the work area only while it is large, so it returns when it shrinks.
+3. **Text elided in the suggestion and error states** - a hidden stitch still took layout width; the stitch is now only built in the working and done states, and the width estimate was widened.
+4. **Setup nudge** reads as one calm line with a single chip; no change needed. The longest string (the setup nudge) is the only one above five words, as planned.
+5. **No red anywhere**: the error state uses the soft amber `warn` colour on the same glass.
+6. **Idle CPU**: about 0.5 percent of one core in an unoptimised debug build (poller wakes every 250 ms, fullscreen check every 2 s); the release build is lower. No animation runs at rest.
+
+Not verified in this environment: typing into other apps to watch a full fix (the desktop was in use, so no keystrokes were sent into other people's windows), Windows 10, multi-monitor and high-DPI layouts. These remain in the final report as risks.
