@@ -316,7 +316,7 @@ fn snapshot_and_prefix_file_match_full_prefill() {
 
     let _ = fs::remove_dir_all(&prefix_dir);
     println!(
-        "T0.7_SNAPSHOT model={} format={} state_bytes={} file_bytes={} cold_prefix_ms={} file_load_ms={} snap_gen_ms={:?} full_ft_ms={:?}",
+        "SNAPSHOT model={} format={} state_bytes={} file_bytes={} cold_prefix_ms={} file_load_ms={} snap_gen_ms={:?} full_ft_ms={:?}",
         model_path
             .file_name()
             .and_then(|s| s.to_str())
@@ -439,7 +439,7 @@ fn batched_variants_vs_sequential() {
         }
         if batch_ctx.decode(&mut batch).is_err() {
             println!(
-                "T0.7_BATCHED model={} seq_ms={} batched_supported=false_head_decode",
+                "BATCHED model={} seq_ms={} batched_supported=false_head_decode",
                 model_path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -454,7 +454,7 @@ fn batched_variants_vs_sequential() {
     let cp2 = batch_ctx.kv_cache_seq_cp(0, 2, None, None);
     if cp1.is_err() || cp2.is_err() {
         println!(
-            "T0.7_BATCHED model={} seq_ms={} batched_supported=false",
+            "BATCHED model={} seq_ms={} batched_supported=false",
             model_path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -473,7 +473,7 @@ fn batched_variants_vs_sequential() {
     }
     if batch_ctx.decode(&mut init_batch).is_err() {
         println!(
-            "T0.7_BATCHED model={} seq_ms={} batched_supported=false_on_decode",
+            "BATCHED model={} seq_ms={} batched_supported=false_on_decode",
             model_path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -521,7 +521,7 @@ fn batched_variants_vs_sequential() {
         }
         if batch_ctx.decode(&mut step_batch).is_err() {
             println!(
-                "T0.7_BATCHED model={} seq_ms={} batched_supported=false_mid_decode",
+                "BATCHED model={} seq_ms={} batched_supported=false_mid_decode",
                 model_path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -535,7 +535,7 @@ fn batched_variants_vs_sequential() {
     let batch_ms = par_start.elapsed().as_millis() as u64;
     let speedup = seq_ms as f64 / (batch_ms.max(1) as f64);
     println!(
-        "T0.7_BATCHED model={} seq_ms={} batch_ms={} speedup={:.2}x",
+        "BATCHED model={} seq_ms={} batch_ms={} speedup={:.2}x",
         model_path
             .file_name()
             .and_then(|s| s.to_str())

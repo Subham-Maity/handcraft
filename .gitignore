@@ -20,12 +20,6 @@ dist/
 logs/
 *.log
 
-# Local planning and research notes (kept private). Only the public design doc ships.
-plan.md
-todo.md
-docs/*
-!docs/design-plan.md
-
 # Secrets
 .env
 .env.*
@@ -33,14 +27,7 @@ docs/*
 *.pem
 *.key
 
-# Agent/skill personal files
-.agents/
-.claude/
-AGENTS.md
-CLAUDE.md
 CLAUDE.local.md
-COMMIT_RULE.md
-commitz.md
 
 # OS and editor noise
 .DS_Store
