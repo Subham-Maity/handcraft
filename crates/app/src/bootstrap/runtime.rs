@@ -96,6 +96,46 @@ pub enum AppCommand {
     },
     /// Clear all cached entries.
     ClearAllCache,
+    /// Load a page of fix history entries.
+    LoadHistoryPage {
+        /// Zero-based page index.
+        page: usize,
+    },
+    /// Delete a single history entry.
+    DeleteHistoryEntry {
+        /// Row ID to delete.
+        id: i32,
+        /// Current page index.
+        page: usize,
+    },
+    /// Mark or unmark a history entry.
+    SetHistoryMarked {
+        /// Row ID.
+        id: i32,
+        /// Marked state.
+        marked: bool,
+        /// Current page index.
+        page: usize,
+    },
+    /// Mark or unmark all history entries on the current page.
+    SelectHistoryPageMarked {
+        /// Marked state.
+        marked: bool,
+        /// Current page index.
+        page: usize,
+    },
+    /// Delete all marked history entries.
+    DeleteMarkedHistory {
+        /// Current page index.
+        page: usize,
+    },
+    /// Clear all history entries.
+    ClearAllHistory,
+    /// Copy history text to the clipboard.
+    CopyHistoryText {
+        /// Text to copy.
+        text: String,
+    },
     /// Load hardware info, recommendation, and model list.
     LoadModelsPage,
     /// Run the memory bandwidth speed test.
@@ -130,6 +170,10 @@ pub enum AppCommand {
     StartAuto,
     /// Undo the last automatic fix.
     UndoAuto,
+    /// Restore the original text of the last fix.
+    RestoreOriginal,
+    /// Re-apply the last fix after restoring the original text.
+    ReapplyLast,
     /// Accept the suggestion waiting in the pill.
     AcceptSuggestion,
     /// A suggestion appeared or went away (the Tab shortcut follows it).

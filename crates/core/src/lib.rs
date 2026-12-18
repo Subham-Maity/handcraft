@@ -15,6 +15,7 @@ pub mod engine_config;
 pub mod error;
 pub mod fastpath;
 pub mod hardware;
+pub mod history;
 pub mod inference;
 pub mod models;
 pub mod prefs;

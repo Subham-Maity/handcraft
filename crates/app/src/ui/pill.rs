@@ -41,6 +41,8 @@ pub struct PillView {
     pub label: String,
     /// Small action chip text (empty = none).
     pub action: &'static str,
+    /// Optional second action chip text (e.g. `Original` next to `Undo`).
+    pub secondary_action: &'static str,
     /// How long it stays before returning to rest (`None` = until replaced).
     pub dwell: Option<Duration>,
 }
@@ -51,6 +53,7 @@ impl PillView {
             mode: "idle",
             label: String::new(),
             action: "",
+            secondary_action: "",
             dwell: None,
         }
     }
@@ -66,18 +69,35 @@ pub fn view_for(status: &AutoStatus) -> PillView {
             mode: "working",
             label,
             action: "",
+            secondary_action: "",
             dwell: Some(WORKING_LIMIT),
         },
         AutoStatus::Fixed { .. } => PillView {
             mode: "done",
             label,
             action: "Undo",
-            dwell: Some(ms(3000)),
+            secondary_action: "Original",
+            dwell: Some(ms(5000)),
+        },
+        AutoStatus::OriginalRestored => PillView {
+            mode: "info",
+            label,
+            action: "Re-apply",
+            secondary_action: "",
+            dwell: Some(ms(6000)),
+        },
+        AutoStatus::OriginalCopied => PillView {
+            mode: "info",
+            label,
+            action: "",
+            secondary_action: "",
+            dwell: Some(ms(4000)),
         },
         AutoStatus::LooksGood => PillView {
             mode: "done",
             label,
             action: "",
+            secondary_action: "",
             dwell: Some(ms(1400)),
         },
         AutoStatus::Suggestion { words } => PillView {
@@ -87,30 +107,35 @@ pub fn view_for(status: &AutoStatus) -> PillView {
                 n => format!("{n} fixes ready · Tab to apply"),
             },
             action: "Apply",
+            secondary_action: "",
             dwell: Some(ms(12_000)),
         },
         AutoStatus::SkippedNotEnglish => PillView {
             mode: "info",
             label,
             action: "",
+            secondary_action: "",
             dwell: Some(ms(2200)),
         },
         AutoStatus::NeedsSetup => PillView {
             mode: "setup",
             label,
             action: "Set up",
+            secondary_action: "",
             dwell: Some(ms(9000)),
         },
         AutoStatus::CantEdit(_) => PillView {
             mode: "info",
             label,
             action: "",
+            secondary_action: "",
             dwell: Some(ms(3000)),
         },
         AutoStatus::EngineProblem(_) | AutoStatus::ApiProblem { .. } => PillView {
             mode: "error",
             label,
             action: "",
+            secondary_action: "",
             dwell: Some(ms(4000)),
         },
     }
@@ -155,7 +180,11 @@ pub fn size_for(mode: &str, label: &str, action: &str, hover: bool, cloud: bool)
     if !action.is_empty() {
         w += action.chars().count() as f32 * 7.4 + 14.0 + 8.0;
     }
-    (w.clamp(64.0, 360.0), 28.0)
+    if mode == "done" {
+        // Room for the "Original" chip next to "Undo".
+        w += 8.0 * 7.4 + 14.0 + 6.0;
+    }
+    (w.clamp(64.0, 420.0), 28.0)
 }
 
 /// Rest-state hover text.
@@ -423,6 +452,9 @@ fn wire(ui: &PillUi, open_main: impl Fn() + 'static, open_api_settings: impl Fn(
     });
     ui.pill.on_action_clicked(|| {
         with_pill(|p| p.action_clicked());
+    });
+    ui.pill.on_secondary_action_clicked(|| {
+        with_pill(|p| p.secondary_action_clicked());
     });
     ui.pill.on_body_clicked(move || {
         let setup = with_pill(|p| p.body_clicked()).unwrap_or(false);
@@ -710,6 +742,7 @@ impl PillUi {
         self.pill.set_mode("idle".into());
         self.pill.set_label("".into());
         self.pill.set_action_label("".into());
+        self.pill.set_secondary_action_label("".into());
         self.pill.set_hover_label(label.clone().into());
         let size = size_for("idle", &label, "", self.hover, self.cloud);
         self.resize_to(size, false);
@@ -730,6 +763,8 @@ impl PillUi {
         self.pill.set_mode(view.mode.into());
         self.pill.set_label(view.label.clone().into());
         self.pill.set_action_label(view.action.into());
+        self.pill
+            .set_secondary_action_label(view.secondary_action.into());
         self.pill.set_dimmed(false);
         let size = size_for(view.mode, &view.label, view.action, false, self.cloud);
         self.step_away_from(anchor, size);
@@ -792,6 +827,8 @@ impl PillUi {
             }
             AutoStatus::Idle
             | AutoStatus::LooksGood
+            | AutoStatus::OriginalRestored
+            | AutoStatus::OriginalCopied
             | AutoStatus::SkippedNotEnglish
             | AutoStatus::Checking
             | AutoStatus::WakingUp
@@ -806,11 +843,18 @@ impl PillUi {
     fn action_clicked(&mut self) {
         match self.view.action {
             "Undo" => self.rt.send(AppCommand::UndoAuto),
+            "Re-apply" => self.rt.send(AppCommand::ReapplyLast),
             "Accept" | "Apply" => self.rt.send(AppCommand::AcceptSuggestion),
             "Set up" => {
                 self.open_setup();
             }
             _ => {}
+        }
+    }
+
+    fn secondary_action_clicked(&mut self) {
+        if self.view.secondary_action == "Original" {
+            self.rt.send(AppCommand::RestoreOriginal);
         }
     }
 

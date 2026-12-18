@@ -2,6 +2,7 @@ import { Palette, Type, Space } from "theme.slint";
 import { StoneButton } from "components/buttons.slint";
 import { ModelsPage, ModelRowItem } from "pages/models.slint";
 import { CachePage, CacheEntryItem } from "pages/cache.slint";
+import { HistoryPage, HistoryEntryItem, HistoryDiffToken } from "pages/history.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { ToastMessage, ToastOverlay } from "components/toast.slint";
 export { AppTray } from "tray.slint";
@@ -11,10 +12,10 @@ export { StitchWindow } from "components/stitch.slint";
 export { UnderlineWindow, UnderlineItem } from "underline.slint";
 export { SetupWindow } from "components/setup.slint";
 export { Accent } from "theme.slint";
-export { ModelRowItem, CacheEntryItem }
+export { ModelRowItem, CacheEntryItem, HistoryEntryItem, HistoryDiffToken }
 
 export component MainWindow inherits Window {
-    in-out property <string> active-tab: "models"; // "models", "cache", "settings"
+    in-out property <string> active-tab: "models"; // "models", "cache", "history", "settings"
 
     // Settings properties
     in-out property <bool> run-on-startup: false;
@@ -70,6 +71,23 @@ export component MainWindow inherits Window {
     callback next-cache-page();
     callback delete-cache-entry(int);
     callback clear-all-cache();
+
+    // History properties
+    in property <string> history-usage-text: "0 entries · 0.0 MB";
+    in property <[HistoryEntryItem]> history-entries: [];
+    in-out property <int> history-page: 0;
+    in property <bool> history-has-prev: false;
+    in property <bool> history-has-next: false;
+    in-out property <bool> history-page-selected: false;
+    callback refresh-history();
+    callback prev-history-page();
+    callback next-history-page();
+    callback delete-history-entry(int);
+    callback set-history-marked(int, bool);
+    callback select-history-page-marked(bool);
+    callback delete-marked-history();
+    callback clear-all-history();
+    callback copy-history-text(string);
 
     // Models properties
     in property <string> models-recommendation-reason: "";
@@ -133,6 +151,17 @@ export component MainWindow inherits Window {
                     }
                 }
                 StoneButton {
+                    text: "History";
+                    kind: root.active-tab == "history" ? "primary" : "quiet";
+                    clicked => {
+                        if (root.active-tab == "settings" && root.settings-dirty) {
+                            root.save-prefs();
+                        }
+                        root.active-tab = "history";
+                        root.refresh-history();
+                    }
+                }
+                StoneButton {
                     text: "Settings";
                     kind: root.active-tab == "settings" ? "primary" : "quiet";
                     clicked => {
@@ -174,6 +203,25 @@ export component MainWindow inherits Window {
             next-page => { root.next-cache-page(); }
             delete-entry(id) => { root.delete-cache-entry(id); }
             clear-all-cache => { root.clear-all-cache(); }
+        }
+
+        if root.active-tab == "history" : HistoryPage {
+            vertical-stretch: 1;
+            usage-text: root.history-usage-text;
+            entries: root.history-entries;
+            current-page: root.history-page;
+            has-prev: root.history-has-prev;
+            has-next: root.history-has-next;
+            page-selected <=> root.history-page-selected;
+            refresh-history => { root.refresh-history(); }
+            prev-page => { root.prev-history-page(); }
+            next-page => { root.next-history-page(); }
+            delete-entry(id) => { root.delete-history-entry(id); }
+            set-marked(id, marked) => { root.set-history-marked(id, marked); }
+            select-page-marked(marked) => { root.select-history-page-marked(marked); }
+            delete-marked => { root.delete-marked-history(); }
+            clear-all-history => { root.clear-all-history(); }
+            copy-text(text) => { root.copy-history-text(text); }
         }
 
         if root.active-tab == "settings" : SettingsPage {

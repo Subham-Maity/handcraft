@@ -94,6 +94,10 @@ pub enum AutoStatus {
         /// Number of words changed.
         words: usize,
     },
+    /// The last fix was swapped back to the user's original text.
+    OriginalRestored,
+    /// Original text was copied because the field changed since the fix.
+    OriginalCopied,
     /// The engine saw nothing to fix.
     LooksGood,
     /// The result is waiting for the person to accept it.
@@ -127,6 +131,8 @@ impl AutoStatus {
             Self::WakingUp => "Waking up".to_string(),
             Self::Fixed { words: 1 } => "Fixed 1 word".to_string(),
             Self::Fixed { words } => format!("Fixed {words} words"),
+            Self::OriginalRestored => "Original restored".to_string(),
+            Self::OriginalCopied => "Original copied, the text changed since".to_string(),
             Self::LooksGood => "Looks good".to_string(),
             Self::Suggestion { words: 1 } => "1 change ready".to_string(),
             Self::Suggestion { words } => format!("{words} changes ready"),

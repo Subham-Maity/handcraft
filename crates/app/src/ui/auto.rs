@@ -64,6 +64,7 @@ pub fn start(state: Arc<AppState>) {
     let st_prefs = Arc::clone(&state);
     let st_loaded = Arc::clone(&state);
     let st_warm = Arc::clone(&state);
+    let st_model = Arc::clone(&state);
     let assist: Arc<dyn AssistService> = state.assist.clone();
     let state_for_status = Arc::clone(&state);
     let deps = AutoDeps {
@@ -104,6 +105,8 @@ pub fn start(state: Arc<AppState>) {
                 underline::post_green_flash(anchor, rects);
             }
         })),
+        history: Some(Arc::clone(&state.history)),
+        model_id: Some(Arc::new(move || st_model.current_model_id())),
     };
     let controller = AutoFixController::new(deps);
     // Intentionally ignore: a second start keeps the first controller.
@@ -231,6 +234,26 @@ pub async fn handle_undo(state: Arc<AppState>) {
     if auto.undo_last().await {
         pill::post_cue(Cue::Undo, false);
     }
+}
+
+/// Restores the original text of the last fix (Ctrl+Alt+O or the Original chip).
+pub async fn handle_restore_original(state: Arc<AppState>) {
+    let Some(auto) = state.auto.get() else {
+        return;
+    };
+    state.ignore_input_for(OWN_INPUT_WINDOW_MS);
+    if auto.restore_original().await {
+        pill::post_cue(Cue::Undo, false);
+    }
+}
+
+/// Re-applies the last fix after restoring the original text.
+pub async fn handle_reapply_last(state: Arc<AppState>) {
+    let Some(auto) = state.auto.get() else {
+        return;
+    };
+    state.ignore_input_for(OWN_INPUT_WINDOW_MS);
+    auto.reapply_last().await;
 }
 
 /// Accepts the suggestion waiting in the pill.

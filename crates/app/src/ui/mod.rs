@@ -2,6 +2,7 @@
 
 pub mod auto;
 pub mod cache;
+pub mod history;
 pub mod models;
 pub mod pill;
 pub mod popup;
@@ -138,6 +139,27 @@ pub fn dispatch_command(
             AppCommand::ClearAllCache => {
                 cache::handle_clear_all_cache(state, main_weak).await;
             }
+            AppCommand::LoadHistoryPage { page } => {
+                history::handle_load_history_page(state, main_weak, page).await;
+            }
+            AppCommand::DeleteHistoryEntry { id, page } => {
+                history::handle_delete_history_entry(state, main_weak, id, page).await;
+            }
+            AppCommand::SetHistoryMarked { id, marked, page } => {
+                history::handle_set_history_marked(state, main_weak, id, marked, page).await;
+            }
+            AppCommand::SelectHistoryPageMarked { marked, page } => {
+                history::handle_select_history_page_marked(state, main_weak, marked, page).await;
+            }
+            AppCommand::DeleteMarkedHistory { page } => {
+                history::handle_delete_marked_history(state, main_weak, page).await;
+            }
+            AppCommand::ClearAllHistory => {
+                history::handle_clear_all_history(state, main_weak).await;
+            }
+            AppCommand::CopyHistoryText { text } => {
+                history::handle_copy_history_text(state, main_weak, text).await;
+            }
             AppCommand::LoadModelsPage => {
                 models::handle_load_models_page(state, main_weak).await;
             }
@@ -169,6 +191,8 @@ pub fn dispatch_command(
             AppCommand::Shutdown => {}
             AppCommand::StartAuto => auto::start(state),
             AppCommand::UndoAuto => auto::handle_undo(state).await,
+            AppCommand::RestoreOriginal => auto::handle_restore_original(state).await,
+            AppCommand::ReapplyLast => auto::handle_reapply_last(state).await,
             AppCommand::AcceptSuggestion => auto::handle_accept(state).await,
             AppCommand::SuggestionVisible(on) => {
                 // Intentionally ignore: the event loop may already be shutting down.
@@ -582,6 +606,99 @@ fn wire_callbacks(
         let rt = Rc::clone(rt);
         window.on_clear_all_cache(move || {
             rt.send(AppCommand::ClearAllCache);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_refresh_history(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::LoadHistoryPage { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_prev_history_page(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0)
+                .saturating_sub(1);
+            rt.send(AppCommand::LoadHistoryPage { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_next_history_page(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0)
+                .saturating_add(1);
+            rt.send(AppCommand::LoadHistoryPage { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_delete_history_entry(move |id| {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::DeleteHistoryEntry { id, page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_set_history_marked(move |id, marked| {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::SetHistoryMarked { id, marked, page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_select_history_page_marked(move |marked| {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::SelectHistoryPageMarked { marked, page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_delete_marked_history(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_history_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::DeleteMarkedHistory { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_clear_all_history(move || {
+            rt.send(AppCommand::ClearAllHistory);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_copy_history_text(move |text| {
+            rt.send(AppCommand::CopyHistoryText {
+                text: text.to_string(),
+            });
         });
     }
     {

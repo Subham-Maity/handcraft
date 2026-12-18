@@ -19,6 +19,7 @@ use crate::bridge::{
     BridgeError, FieldSnapshot, ReplaceOutcome, ScreenRect, SnapshotScope, TextBridge,
 };
 use crate::engine_config::Readiness;
+use crate::history::{HistoryService, HistorySource};
 use crate::inference::ApiFailure;
 use crate::prefs::Prefs;
 use crate::text::UserText;
@@ -75,6 +76,19 @@ pub struct AutoDeps {
     pub status: StatusSink,
     /// Optional visual cue sink for preview underlines and green flash.
     pub visual: Option<Arc<dyn Fn(VisualCue) + Send + Sync>>,
+    /// Optional encrypted fix history service.
+    pub history: Option<Arc<dyn HistoryService>>,
+    /// Optional active model ID provider for history entries.
+    pub model_id: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+}
+
+#[derive(Clone)]
+struct LastEdit {
+    snapshot: FieldSnapshot,
+    start_utf16: usize,
+    fixed_text: String,
+    original_text: String,
+    history_id: Option<i64>,
 }
 
 struct Pending {
@@ -104,6 +118,7 @@ struct Inner {
     active_request: Option<AssistRequestId>,
     pending: Option<Pending>,
     prepared: Option<Prepared>,
+    last_edit: Option<LastEdit>,
     nudged_setup: bool,
 }
 
@@ -688,6 +703,42 @@ impl AutoFixController {
         self.remember(&replacement);
         match self.replace(&snapshot, &span, &replacement).await {
             Ok(ReplaceOutcome::Replaced) => {
+                let history_id = if let Some(history) = self.deps.history.clone() {
+                    let process_name = snapshot.process_name.clone();
+                    let model_id = self
+                        .deps
+                        .model_id
+                        .as_ref()
+                        .map(|f| f())
+                        .unwrap_or_else(|| "auto".to_string());
+                    let orig = span.text.clone();
+                    let fixed = replacement.clone();
+                    let count = u32::try_from(words).unwrap_or(u32::MAX);
+                    tokio::task::spawn_blocking(move || {
+                        history
+                            .add(
+                                HistorySource::Auto,
+                                &process_name,
+                                &model_id,
+                                &orig,
+                                &fixed,
+                                count,
+                            )
+                            .ok()
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                self.lock().last_edit = Some(LastEdit {
+                    snapshot: snapshot.clone(),
+                    start_utf16: span.start_utf16,
+                    fixed_text: replacement.clone(),
+                    original_text: span.text.clone(),
+                    history_id,
+                });
                 if let Some(a) = anchor
                     && let Some(visual) = &self.deps.visual
                     && !fixed_ranges.is_empty()
@@ -805,6 +856,84 @@ impl AutoFixController {
         let ok = matches!(res, Ok(Ok(())));
         self.emit(AutoStatus::Idle, None);
         ok
+    }
+
+    /// Verifies the field still holds the last fix and swaps back to the original text,
+    /// or copies the original text to the clipboard if the field changed since.
+    pub async fn restore_original(self: &Arc<Self>) -> bool {
+        let Some(edit) = self.lock().last_edit.clone() else {
+            return false;
+        };
+        let bridge = Arc::clone(&self.deps.bridge);
+        let fixed_len = edit.fixed_text.encode_utf16().count();
+        let start = edit.start_utf16;
+        let end = start + fixed_len;
+        let expected_fixed = edit.fixed_text.clone();
+        let original = edit.original_text.clone();
+
+        let snap_res = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await;
+        if let Ok(Ok(fresh)) = snap_res
+            && slice_utf16(fresh.paragraph.expose(), start, end).as_deref()
+                == Some(expected_fixed.as_str())
+        {
+            let b = Arc::clone(&self.deps.bridge);
+            let anchor = fresh.anchor;
+            let rep_res = tokio::task::spawn_blocking(move || {
+                b.replace_range(&fresh, start, end, &expected_fixed, &original)
+            })
+            .await;
+            if matches!(rep_res, Ok(Ok(ReplaceOutcome::Replaced))) {
+                if let (Some(id), Some(history)) = (edit.history_id, self.deps.history.clone()) {
+                    let _ = tokio::task::spawn_blocking(move || history.set_reverted(id, true)).await;
+                }
+                self.emit(AutoStatus::OriginalRestored, anchor);
+                return true;
+            }
+        }
+
+        let b = Arc::clone(&self.deps.bridge);
+        let orig_clip = edit.original_text.clone();
+        let _ = tokio::task::spawn_blocking(move || b.copy_to_clipboard(&orig_clip)).await;
+        self.emit(AutoStatus::OriginalCopied, None);
+        false
+    }
+
+    /// Re-applies the last fix after [`Self::restore_original`].
+    pub async fn reapply_last(self: &Arc<Self>) -> bool {
+        let Some(edit) = self.lock().last_edit.clone() else {
+            return false;
+        };
+        let bridge = Arc::clone(&self.deps.bridge);
+        let orig_len = edit.original_text.encode_utf16().count();
+        let start = edit.start_utf16;
+        let end = start + orig_len;
+        let expected_orig = edit.original_text.clone();
+        let fixed = edit.fixed_text.clone();
+
+        let snap_res = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await;
+        if let Ok(Ok(fresh)) = snap_res
+            && slice_utf16(fresh.paragraph.expose(), start, end).as_deref()
+                == Some(expected_orig.as_str())
+        {
+            let b = Arc::clone(&self.deps.bridge);
+            let anchor = fresh.anchor;
+            let rep_res = tokio::task::spawn_blocking(move || {
+                b.replace_range(&fresh, start, end, &expected_orig, &fixed)
+            })
+            .await;
+            if matches!(rep_res, Ok(Ok(ReplaceOutcome::Replaced))) {
+                if let (Some(id), Some(history)) = (edit.history_id, self.deps.history.clone()) {
+                    let _ =
+                        tokio::task::spawn_blocking(move || history.set_reverted(id, false)).await;
+                }
+                let words = changed_words(&edit.original_text, &edit.fixed_text).max(1);
+                self.emit(AutoStatus::Fixed { words }, anchor);
+                return true;
+            }
+        }
+
+        self.emit(AutoStatus::Idle, None);
+        false
     }
 }
 
@@ -985,6 +1114,8 @@ mod tests {
             warm: Arc::new(|| {}),
             status: Arc::new(move |s, _| sink_statuses.lock().expect("lock").push(s)),
             visual: None,
+            history: None,
+            model_id: None,
         };
         Rig {
             controller: AutoFixController::new(deps),

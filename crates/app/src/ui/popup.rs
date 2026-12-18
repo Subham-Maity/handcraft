@@ -863,6 +863,7 @@ pub async fn handle_use_suggestion(
     };
 
     let words = handcraft_core::autofix::changed_words(&original, &replacement).max(1);
+    let process_name = target.process_name.clone();
     let bridge = Arc::clone(&state.bridge);
     let replacement_for_bridge = replacement.clone();
     let res =
@@ -870,6 +871,23 @@ pub async fn handle_use_suggestion(
     match res {
         Ok(Ok(ReplaceOutcome::Replaced)) => {
             pill::post_status(handcraft_core::autofix::AutoStatus::Fixed { words }, anchor);
+            let history = Arc::clone(&state.history);
+            let model_id = state.current_model_id();
+            let orig = original.clone();
+            let fixed = replacement.clone();
+            let count = u32::try_from(words).unwrap_or(u32::MAX);
+            tokio::task::spawn_blocking(move || {
+                if let Err(err) = history.add(
+                    handcraft_core::history::HistorySource::Manual,
+                    &process_name,
+                    &model_id,
+                    &orig,
+                    &fixed,
+                    count,
+                ) {
+                    tracing::warn!(error = %err, "failed to record manual fix history");
+                }
+            });
         }
         Ok(Ok(ReplaceOutcome::CopiedToClipboard { .. })) => {
             show_toast(&main_weak, "Copied to clipboard", ToastKind::Info);

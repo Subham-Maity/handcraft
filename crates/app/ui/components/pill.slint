@@ -39,6 +39,7 @@ export component PillWindow inherits Window {
     in property <float> progress: 0.0;
     in property <string> label: "";
     in property <string> action-label: "";
+    in property <string> secondary-action-label: "";
     in property <string> hover-label: "Local";
     in property <bool> cloud: false;
     in property <bool> needs-setup: false;
@@ -48,6 +49,7 @@ export component PillWindow inherits Window {
     in property <length> pill-h: 4px;
     out property <bool> hovered: body.has-hover;
     callback action-clicked();
+    callback secondary-action-clicked();
     callback body-clicked();
     callback hover-changed(bool);
     callback drag-moved(length, length);
@@ -212,6 +214,29 @@ export component PillWindow inherits Window {
                 action-touch := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => { root.action-clicked(); }
+                }
+            }
+
+            if root.secondary-action-label != "": Rectangle {
+                width: sec-action-text.preferred-width + 14px;
+                height: parent.height - 8px;
+                y: 4px;
+                border-radius: self.height / 2;
+                background: sec-action-touch.has-hover ? Accent.b.with-alpha(0.28) : Accent.b.with-alpha(0.16);
+                animate background { duration: Motion.micro; }
+                accessible-role: AccessibleRole.button;
+                accessible-label: root.secondary-action-label;
+                sec-action-text := Text {
+                    text: root.secondary-action-label;
+                    color: Palette.ink-glass-1;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                sec-action-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.secondary-action-clicked(); }
                 }
             }
         }

@@ -13,6 +13,7 @@ use handcraft_core::db::Db;
 use handcraft_core::engine_config::{EngineChoice, EngineConfigStore, Readiness};
 use handcraft_core::error::CoreError;
 use handcraft_core::hardware::HardwareProbe;
+use handcraft_core::history::{DefaultHistoryService, HistoryService, SqliteHistoryStore};
 use handcraft_core::inference::{
     ApiConfig, CommandHook, InferenceEngine, ModelConfig, SwitchableEngine, WorkerEngine,
 };
@@ -62,6 +63,8 @@ pub struct AppState {
     pub settings: Arc<dyn SettingsStore>,
     /// Encrypted suggestion cache service.
     pub cache: Arc<dyn CacheService>,
+    /// Encrypted fix history service.
+    pub history: Arc<dyn HistoryService>,
     /// Active inference engine (local worker or connected API).
     pub engine: Arc<dyn InferenceEngine>,
     /// The switchable engine behind [`Self::engine`].
@@ -105,6 +108,9 @@ impl AppState {
         let vault = adapters.vault;
         let cache: Arc<dyn CacheService> =
             Arc::new(DefaultCacheService::new(cache_store, Arc::clone(&vault)));
+        let history_store = Arc::new(SqliteHistoryStore::new(Arc::clone(&db)));
+        let history: Arc<dyn HistoryService> =
+            Arc::new(DefaultHistoryService::new(history_store, Arc::clone(&vault)));
         let engine_cfg = Arc::new(EngineConfigStore::new(
             Arc::clone(&settings),
             Arc::clone(&vault),
@@ -157,6 +163,7 @@ impl AppState {
             db,
             settings,
             cache,
+            history,
             engine,
             switch,
             engine_cfg,
@@ -201,6 +208,18 @@ impl AppState {
             None => self.active_model_config(),
         };
         self.assist.set_model(model);
+    }
+
+    /// Returns the currently active model ID (local or API), or `"unknown"`.
+    pub fn current_model_id(&self) -> String {
+        if self.switch.active_api().is_some()
+            && let Some(cfg) = self.api_model_config()
+        {
+            return cfg.id;
+        }
+        self.active_model_config()
+            .map(|c| c.id)
+            .unwrap_or_else(|| "unknown".to_string())
     }
 
     fn api_model_config(&self) -> Option<ModelConfig> {
