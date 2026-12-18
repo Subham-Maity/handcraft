@@ -12,6 +12,7 @@ use handcraft_core::secret_vault::SecretVault;
 
 pub mod data_dir;
 pub mod error;
+pub mod shell;
 
 #[cfg(target_os = "windows")]
 pub mod windows;

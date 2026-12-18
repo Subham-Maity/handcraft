@@ -11,6 +11,7 @@ pub mod focus;
 pub mod input;
 pub mod probe;
 pub mod process;
+pub mod shell;
 pub mod uia;
 pub mod vault;
 
