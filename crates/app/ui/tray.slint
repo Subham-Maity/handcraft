@@ -1,6 +1,7 @@
 export component AppTray inherits SystemTrayIcon {
     in property <string> status-line: "Handcraft ready";
     callback open-window();
+    callback toggle-pill();
     callback quit-app();
 
     icon: @image-url("../assets/icon.png");
@@ -10,6 +11,7 @@ export component AppTray inherits SystemTrayIcon {
         MenuItem { title: status-line; enabled: false; }
         MenuSeparator {}
         MenuItem { title: "Open Handcraft"; activated => { root.open-window(); } }
+        MenuItem { title: "Hide or show the pill"; activated => { root.toggle-pill(); } }
         MenuSeparator {}
         MenuItem { title: "Quit Handcraft"; activated => { root.quit-app(); } }
     }

@@ -1,7 +1,9 @@
 //! Slint UI event loop, system tray wiring, and command dispatch.
 
+pub mod auto;
 pub mod cache;
 pub mod models;
+pub mod pill;
 pub mod popup;
 pub mod settings;
 pub mod toast;
@@ -19,7 +21,7 @@ use crate::bootstrap::runtime::{AppCommand, BackgroundRuntime};
 use crate::bootstrap::state::AppState;
 use crate::hotkey::register_global_hotkey;
 use crate::ui::toast::{ToastKind, show_toast};
-use crate::{AppTray, MainWindow, PopupWindow};
+use crate::{AppTray, MainWindow, PillWindow, PopupWindow, SetupWindow, StitchWindow};
 
 /// Shared handle allowing background tasks to update the system tray status line.
 #[derive(Clone, Default)]
@@ -162,6 +164,22 @@ pub fn dispatch_command(
                 tray_slot.update_for_engine(&state.engine.status());
             }
             AppCommand::Shutdown => {}
+            AppCommand::StartAuto => auto::start(state),
+            AppCommand::UndoAuto => auto::handle_undo(state).await,
+            AppCommand::AcceptSuggestion => auto::handle_accept(state).await,
+            AppCommand::SuggestionVisible(on) => {
+                // Intentionally ignore: the event loop may already be shutting down.
+                let _ = slint::invoke_from_event_loop(move || {
+                    crate::hotkey::set_accept_shortcut(on);
+                });
+            }
+            AppCommand::PauseCurrentApp => auto::handle_pause_current_app(state).await,
+            AppCommand::TogglePill => auto::handle_toggle_pill(state, main_weak).await,
+            AppCommand::SavePrefs(prefs) => auto::handle_save_prefs(state, *prefs).await,
+            AppCommand::PrepareSetupCard => auto::handle_prepare_setup(state).await,
+            AppCommand::DownloadRecommended => {
+                auto::handle_download_recommended(state, main_weak).await;
+            }
             AppCommand::ConnectApi {
                 provider_index,
                 base_url,
@@ -205,16 +223,61 @@ pub fn dispatch_command(
 }
 
 /// Runs the Slint GUI event loop, wiring `MainWindow`, `PopupWindow`, `AppTray`, and global hotkey.
+/// Every window the app owns.
+pub struct GuiWindows {
+    /// Main settings window.
+    pub main: MainWindow,
+    /// Hotkey popup card.
+    pub popup: PopupWindow,
+    /// The floating pill.
+    pub pill: PillWindow,
+    /// The in-field stitch overlay.
+    pub stitch: StitchWindow,
+    /// The first-run setup card.
+    pub setup: SetupWindow,
+}
+
 pub fn run_gui(
-    window: MainWindow,
-    popup: PopupWindow,
+    state: Arc<AppState>,
+    windows: GuiWindows,
     rt: &Rc<BackgroundRuntime>,
     tray_slot: &TraySlot,
     start_in_tray: bool,
     started_at: Instant,
 ) -> Result<(), slint::PlatformError> {
+    let GuiWindows {
+        main: window,
+        popup,
+        pill: pill_win,
+        stitch: stitch_win,
+        setup: setup_win,
+    } = windows;
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
-    wire_callbacks(&window, &popup, rt);
+    wire_callbacks(&window, &popup, rt, &state);
+    {
+        let weak_main = window.as_weak();
+        let weak_api = window.as_weak();
+        pill::install(
+            Arc::clone(&state),
+            rt,
+            pill_win,
+            stitch_win,
+            setup_win,
+            move || {
+                if let Some(win) = weak_main.upgrade() {
+                    // Intentionally ignore: showing a window cannot recover if the platform fails.
+                    let _ = win.show();
+                }
+            },
+            move || {
+                if let Some(win) = weak_api.upgrade() {
+                    win.set_active_tab("settings".into());
+                    // Intentionally ignore: showing a window cannot recover if the platform fails.
+                    let _ = win.show();
+                }
+            },
+        );
+    }
 
     let _hotkey = match register_global_hotkey(rt) {
         Ok(handle) => Some(handle),
@@ -240,6 +303,8 @@ pub fn run_gui(
                     let _ = win.show();
                 }
             });
+            let rt_pill = Rc::clone(rt);
+            tray.on_toggle_pill(move || rt_pill.send(AppCommand::TogglePill));
             tray.on_quit_app(|| {
                 // Intentionally ignore: quit_event_loop only fails if no loop is running.
                 let _ = slint::quit_event_loop();
@@ -280,6 +345,7 @@ pub fn run_gui(
     });
 
     rt.send(AppCommand::LoadSettings);
+    rt.send(AppCommand::StartAuto);
     rt.send(AppCommand::LoadModelsPage);
     rt.send(AppCommand::WarmStartup { start_in_tray });
 
@@ -292,7 +358,23 @@ pub fn run_gui(
     Ok(())
 }
 
-fn wire_callbacks(window: &MainWindow, popup: &PopupWindow, rt: &Rc<BackgroundRuntime>) {
+fn wire_callbacks(
+    window: &MainWindow,
+    popup: &PopupWindow,
+    rt: &Rc<BackgroundRuntime>,
+    state: &Arc<AppState>,
+) {
+    {
+        let rt = Rc::clone(rt);
+        let weak = window.as_weak();
+        let state = Arc::clone(state);
+        window.on_prefs_changed(move || {
+            if let Some(win) = weak.upgrade() {
+                let prefs = auto::prefs_from_window(&win, &state.prefs_now());
+                rt.send(AppCommand::SavePrefs(Box::new(prefs)));
+            }
+        });
+    }
     {
         let rt = Rc::clone(rt);
         window.on_toggle_run_on_startup(move |enabled| {

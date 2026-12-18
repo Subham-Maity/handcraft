@@ -6,6 +6,10 @@ import { SettingsPage } from "pages/settings.slint";
 import { ToastMessage, ToastOverlay } from "components/toast.slint";
 export { AppTray } from "tray.slint";
 export { PopupWindow, PopupSuggestion } from "popup.slint";
+export { PillWindow } from "components/pill.slint";
+export { StitchWindow } from "components/stitch.slint";
+export { SetupWindow } from "components/setup.slint";
+export { Accent } from "theme.slint";
 export { ModelRowItem, CacheEntryItem }
 
 export component MainWindow inherits Window {
@@ -23,6 +27,16 @@ export component MainWindow inherits Window {
     in property <string> api-status-text: "Local model mode";
     in property <string> api-recommendation: "";
     in-out property <[ToastMessage]> toasts: [];
+    in-out property <bool> auto-enabled: true;
+    in-out property <bool> api-auto-opt-in: false;
+    in-out property <bool> api-all-apps: false;
+    in-out property <string> api-allowed-apps: "";
+    in-out property <string> blocked-apps: "";
+    in-out property <bool> pill-hidden: false;
+    in-out property <bool> sound-enabled: true;
+    in-out property <float> sound-volume: 50;
+    in-out property <int> accent-index: 0;
+    callback prefs-changed();
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
     callback test-api(int, string, string, string);
@@ -152,6 +166,16 @@ export component MainWindow inherits Window {
             api-connected: root.api-connected;
             api-status-text: root.api-status-text;
             api-recommendation: root.api-recommendation;
+            auto-enabled <=> root.auto-enabled;
+            api-auto-opt-in <=> root.api-auto-opt-in;
+            api-all-apps <=> root.api-all-apps;
+            api-allowed-apps <=> root.api-allowed-apps;
+            blocked-apps <=> root.blocked-apps;
+            pill-hidden <=> root.pill-hidden;
+            sound-enabled <=> root.sound-enabled;
+            sound-volume <=> root.sound-volume;
+            accent-index <=> root.accent-index;
+            prefs-changed() => { root.prefs-changed(); }
             toggle-run-on-startup(enabled) => {
                 root.toggle-run-on-startup(enabled);
             }

@@ -206,6 +206,32 @@ fn main() -> ExitCode {
         }
     };
 
+    let pill_win = match PillWindow::new() {
+        Ok(win) => win,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to create pill window");
+            eprintln!("failed to create pill window: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let stitch_win = match StitchWindow::new() {
+        Ok(win) => win,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to create stitch window");
+            eprintln!("failed to create stitch window: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let setup_win = match SetupWindow::new() {
+        Ok(win) => win,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to create setup window");
+            eprintln!("failed to create setup window: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let state_for_ui = std::sync::Arc::clone(&state);
     let weak_for_rt = window.as_weak();
     let weak_popup_for_rt = popup.as_weak();
     let tray_slot = ui::TraySlot::default();
@@ -231,9 +257,16 @@ fn main() -> ExitCode {
         rt.send(AppCommand::ImportAndActivateModel { path: model_path });
     }
 
-    if let Err(err) = ui::run_gui(
-        window,
+    let windows = ui::GuiWindows {
+        main: window,
         popup,
+        pill: pill_win,
+        stitch: stitch_win,
+        setup: setup_win,
+    };
+    if let Err(err) = ui::run_gui(
+        state_for_ui,
+        windows,
         &rt,
         &tray_slot,
         opts.start_in_tray,

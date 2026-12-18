@@ -1,0 +1,38 @@
+import { Accent } from "../theme.slint";
+
+// The in-field stitch: a dotted thread that draws itself under the fixed text and dissolves.
+// The window is click-through and never takes focus (styled by the Rust side).
+export component StitchWindow inherits Window {
+    title: "Handcraft stitch";
+    always-on-top: true;
+    no-frame: true;
+    background: transparent;
+
+    in property <bool> run: false;
+    in property <bool> reduced-motion: false;
+    in property <int> dots: 16;
+
+    // 0 -> 1 over 420ms while the thread is pulled through.
+    property <float> p: root.run ? 1.0 : 0.0;
+    animate p {
+        duration: root.reduced-motion ? 0ms : (root.run ? 420ms : 0ms);
+        easing: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    // Fades out over the last 220ms of the run (Rust hides the window afterwards).
+    property <float> fade: root.run ? 0.0 : 1.0;
+    // (starts at 1 while idle so the first frame of a run is fully visible)
+    animate fade {
+        duration: root.run ? 220ms : 0ms;
+        delay: root.run ? 420ms : 0ms;
+    }
+
+    for i in root.dots: Rectangle {
+        x: i * (parent.width - 3px) / (root.dots - 1);
+        y: (parent.height - 3px) / 2 + (mod(i, 2) == 0 ? 0px : 1px);
+        width: 3px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Accent.a.mix(Accent.b, i / (root.dots - 1));
+        opacity: (root.reduced-motion ? 1.0 : clamp(root.p * root.dots - i, 0.0, 1.0)) * root.fade;
+    }
+}

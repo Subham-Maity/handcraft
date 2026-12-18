@@ -12,7 +12,20 @@ export global Palette {
     out property <color> danger-bg: #3F1515;
     out property <length> r-sm: 8px;
     out property <length> r-md: 12px;
-    out property <string> font-ui: "Segoe UI";
+    out property <string> font-ui: "Segoe UI Variable Text";
+    // Glass material (see docs/design-plan.md, tokens).
+    out property <color> glass: #15131D.with-alpha(0.88);
+    out property <color> glass-edge: #FFFFFF.with-alpha(0.14);
+    out property <color> glass-highlight: #FFFFFF.with-alpha(0.38);
+    out property <color> ink-glass-1: #F3F1F8;
+    out property <color> ink-glass-2: #B3B0C2;
+    out property <color> warn: #FFC7A8;
+}
+
+// The one living accent. Rust sets the two stops from the chosen preset.
+export global Accent {
+    in-out property <color> a: #B9A7FF;
+    in-out property <color> b: #8FF0D0;
 }
 
 export global Type {
@@ -31,4 +44,6 @@ export global Space {
 
 export global Motion {
     out property <duration> micro: 140ms;
+    out property <duration> settle: 280ms;
+    out property <duration> content: 160ms;
 }

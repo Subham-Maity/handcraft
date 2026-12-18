@@ -1,0 +1,896 @@
+//! The floating pill, the in-field stitch and the setup card.
+//!
+//! Everything here runs on the UI thread. Other threads talk to it through the `post_*`
+//! functions, which hop onto the event loop. Windows are styled by `handcraft-os` so they
+//! never take focus and stay out of fullscreen video and games.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use handcraft_core::autofix::AutoStatus;
+use handcraft_core::bridge::ScreenRect;
+use handcraft_core::prefs::{Accent, Prefs};
+use handcraft_core::sound::{Cue, SoundGate, render};
+use handcraft_os::shell::{self, OverlayKind};
+use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::{ComponentHandle, LogicalSize, PhysicalPosition, Timer, TimerMode};
+
+use crate::bootstrap::runtime::{AppCommand, BackgroundRuntime};
+use crate::bootstrap::state::AppState;
+use crate::{Accent as AccentGlobal, PillWindow, SetupWindow, StitchWindow};
+
+/// How long a window shrink waits so the morph can finish before the window follows.
+const SHRINK_DELAY: Duration = Duration::from_millis(300);
+/// Gap kept between the pill and the screen edge.
+const EDGE_MARGIN: i32 = 12;
+/// Pill snaps to an edge when dropped within this many pixels of it.
+const SNAP_DISTANCE: i32 = 28;
+/// How often the pill checks for a fullscreen app.
+const FULLSCREEN_POLL: Duration = Duration::from_secs(2);
+/// A working state that never resolves returns to rest after this long.
+const WORKING_LIMIT: Duration = Duration::from_secs(45);
+
+/// What the pill should show for a status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PillView {
+    /// Slint mode: `idle`, `working`, `done`, `suggest`, `setup`, `info` or `error`.
+    pub mode: &'static str,
+    /// Main text.
+    pub label: String,
+    /// Small action chip text (empty = none).
+    pub action: &'static str,
+    /// How long it stays before returning to rest (`None` = until replaced).
+    pub dwell: Option<Duration>,
+}
+
+impl PillView {
+    fn idle() -> Self {
+        Self {
+            mode: "idle",
+            label: String::new(),
+            action: "",
+            dwell: None,
+        }
+    }
+}
+
+/// Maps an auto-mode status to what the pill shows.
+pub fn view_for(status: &AutoStatus) -> PillView {
+    let label = status.label();
+    let ms = Duration::from_millis;
+    match status {
+        AutoStatus::Idle => PillView::idle(),
+        AutoStatus::Checking | AutoStatus::WakingUp => PillView {
+            mode: "working",
+            label,
+            action: "",
+            dwell: Some(WORKING_LIMIT),
+        },
+        AutoStatus::Fixed { .. } => PillView {
+            mode: "done",
+            label,
+            action: "Undo",
+            dwell: Some(ms(3000)),
+        },
+        AutoStatus::LooksGood => PillView {
+            mode: "done",
+            label,
+            action: "",
+            dwell: Some(ms(1400)),
+        },
+        AutoStatus::Suggestion { .. } => PillView {
+            mode: "suggest",
+            label,
+            action: "Accept",
+            dwell: Some(ms(6000)),
+        },
+        AutoStatus::SkippedNotEnglish => PillView {
+            mode: "info",
+            label,
+            action: "",
+            dwell: Some(ms(2200)),
+        },
+        AutoStatus::NeedsSetup => PillView {
+            mode: "setup",
+            label,
+            action: "Set up",
+            dwell: Some(ms(9000)),
+        },
+        AutoStatus::CantEdit(_) => PillView {
+            mode: "info",
+            label,
+            action: "",
+            dwell: Some(ms(3000)),
+        },
+        AutoStatus::EngineProblem(_) => PillView {
+            mode: "error",
+            label,
+            action: "",
+            dwell: Some(ms(4000)),
+        },
+    }
+}
+
+/// Logical size `(width, height)` of the pill for a view (or the hover state of rest).
+pub fn size_for(mode: &str, label: &str, action: &str, hover: bool, cloud: bool) -> (f32, f32) {
+    const CHAR: f32 = 6.9;
+    if mode == "idle" {
+        return if hover {
+            (
+                12.0 + label.chars().count() as f32 * CHAR + 20.0 + if cloud { 14.0 } else { 0.0 },
+                28.0,
+            )
+        } else {
+            (36.0, 10.0)
+        };
+    }
+    let mut w = 12.0 + label.chars().count() as f32 * CHAR + 8.0;
+    if mode == "working" || mode == "done" {
+        w += 4.0 * 5.0 + 8.0;
+    }
+    if cloud {
+        w += 14.0;
+    }
+    if !action.is_empty() {
+        w += action.chars().count() as f32 * 7.4 + 14.0 + 8.0;
+    }
+    (w.clamp(64.0, 360.0), 28.0)
+}
+
+/// Rest-state hover text.
+fn rest_label(prefs: &Prefs, cloud: bool, needs_setup: bool) -> String {
+    if needs_setup {
+        "Set up".to_string()
+    } else if !prefs.auto_enabled {
+        "Auto is off".to_string()
+    } else if cloud {
+        "Cloud".to_string()
+    } else {
+        "Local".to_string()
+    }
+}
+
+/// Picks where the pill goes when dropped: snaps to a nearby edge and returns the fractions.
+pub fn snap(
+    pos: (i32, i32),
+    size: (i32, i32),
+    work: (i32, i32, i32, i32),
+) -> ((i32, i32), (f32, f32)) {
+    let (wx, wy, ww, wh) = work;
+    let mut x = pos.0.clamp(wx, (wx + ww - size.0).max(wx));
+    let mut y = pos.1.clamp(wy, (wy + wh - size.1).max(wy));
+    if x - wx < SNAP_DISTANCE {
+        x = wx + EDGE_MARGIN;
+    } else if wx + ww - (x + size.0) < SNAP_DISTANCE {
+        x = wx + ww - size.0 - EDGE_MARGIN;
+    }
+    if y - wy < SNAP_DISTANCE {
+        y = wy + EDGE_MARGIN;
+    } else if wy + wh - (y + size.1) < SNAP_DISTANCE {
+        y = wy + wh - size.1 - EDGE_MARGIN;
+    }
+    let span_x = (ww - size.0).max(1) as f32;
+    let span_y = (wh - size.1).max(1) as f32;
+    (
+        (x, y),
+        (
+            ((x - wx) as f32 / span_x).clamp(0.0, 1.0),
+            ((y - wy) as f32 / span_y).clamp(0.0, 1.0),
+        ),
+    )
+}
+
+fn monitor_key(work: (i32, i32, i32, i32)) -> String {
+    format!("{}x{}@{},{}", work.2, work.3, work.0, work.1)
+}
+
+fn hwnd_of(window: &slint::Window) -> Option<isize> {
+    window
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        })
+        .flatten()
+}
+
+/// The pill and its helper windows.
+pub struct PillUi {
+    state: Arc<AppState>,
+    rt: Arc<RuntimeSender>,
+    pill: PillWindow,
+    stitch: StitchWindow,
+    setup: SetupWindow,
+    prefs: Prefs,
+    cloud: bool,
+    needs_setup: bool,
+    view: PillView,
+    hover: bool,
+    window_size: (f32, f32),
+    gate: SoundGate,
+    reduced_motion: bool,
+    fullscreen: bool,
+    shown_pill: bool,
+    working_since: Option<Instant>,
+    revert: Timer,
+    shrink: Timer,
+    stitch_hide: Timer,
+    fullscreen_poll: Timer,
+    pending_sound: Timer,
+}
+
+/// Thin sender so the pill can ask the background runtime to do work.
+pub struct RuntimeSender {
+    tx: tokio::sync::mpsc::UnboundedSender<AppCommand>,
+}
+
+impl RuntimeSender {
+    /// Wraps the runtime's command channel.
+    pub fn new(rt: &BackgroundRuntime) -> Self {
+        Self { tx: rt.sender() }
+    }
+
+    fn send(&self, cmd: AppCommand) {
+        // Intentionally ignore: channel only closes during shutdown.
+        let _ = self.tx.send(cmd);
+    }
+}
+
+thread_local! {
+    static PILL: RefCell<Option<PillUi>> = const { RefCell::new(None) };
+}
+
+fn with_pill<R>(f: impl FnOnce(&mut PillUi) -> R) -> Option<R> {
+    PILL.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut g| g.as_mut().map(f))
+    })
+}
+
+fn on_ui<F: FnOnce(&mut PillUi) + Send + 'static>(f: F) {
+    // Intentionally ignore: the event loop may already be shutting down.
+    let _ = slint::invoke_from_event_loop(move || {
+        with_pill(f);
+    });
+}
+
+/// Reports an auto-mode status from any thread.
+pub fn post_status(status: AutoStatus, anchor: Option<ScreenRect>) {
+    on_ui(move |p| p.apply_status(&status, anchor));
+}
+
+/// Reports a one-off message (for example "Paused in Word") from any thread.
+pub fn post_info(text: String) {
+    on_ui(move |p| {
+        p.show_view(
+            PillView {
+                mode: "info",
+                label: text,
+                action: "",
+                dwell: Some(Duration::from_millis(2600)),
+            },
+            None,
+        )
+    });
+}
+
+/// Tells the pill whether the person is typing (it fades while they do).
+pub fn post_typing(typing: bool) {
+    on_ui(move |p| p.set_typing(typing));
+}
+
+/// Sends fresh preferences (and the engine kind) to the pill.
+pub fn post_prefs(prefs: Prefs, cloud: bool, needs_setup: bool) {
+    on_ui(move |p| p.set_prefs(prefs, cloud, needs_setup));
+}
+
+/// Plays a sound cue (respecting the sound setting and rate limit).
+pub fn post_cue(cue: Cue, automatic: bool) {
+    on_ui(move |p| p.play(cue, automatic));
+}
+
+/// Shows or hides the pill (hotkey and tray).
+pub fn post_visibility(hidden: bool) {
+    on_ui(move |p| {
+        p.prefs.pill_hidden = hidden;
+        p.refresh_visibility();
+    });
+}
+
+/// Tells the setup card a download is running or finished.
+pub fn post_setup_busy(busy: bool, label: String) {
+    on_ui(move |p| {
+        p.setup.set_busy(busy);
+        p.setup.set_progress_text(label.into());
+        if !busy {
+            // Intentionally ignore: hiding is best-effort.
+            let _ = p.setup.hide();
+        }
+    });
+}
+
+/// Builds the pill windows and registers them for the `post_*` functions.
+pub fn install(
+    state: Arc<AppState>,
+    rt: &BackgroundRuntime,
+    pill: PillWindow,
+    stitch: StitchWindow,
+    setup: SetupWindow,
+    open_main: impl Fn() + 'static,
+    open_api_settings: impl Fn() + 'static,
+) {
+    let prefs = state.prefs_now();
+    let ui = PillUi {
+        rt: Arc::new(RuntimeSender::new(rt)),
+        state,
+        pill,
+        stitch,
+        setup,
+        prefs,
+        cloud: false,
+        needs_setup: false,
+        view: PillView::idle(),
+        hover: false,
+        window_size: (36.0, 10.0),
+        gate: SoundGate::default(),
+        reduced_motion: shell::prefers_reduced_motion(),
+        fullscreen: false,
+        shown_pill: false,
+        working_since: None,
+        revert: Timer::default(),
+        shrink: Timer::default(),
+        stitch_hide: Timer::default(),
+        fullscreen_poll: Timer::default(),
+        pending_sound: Timer::default(),
+    };
+    wire(&ui, open_main, open_api_settings);
+    PILL.with(|cell| *cell.borrow_mut() = Some(ui));
+    with_pill(|p| {
+        p.pill.set_reduced_motion(p.reduced_motion);
+        p.stitch.set_reduced_motion(p.reduced_motion);
+        p.apply_accent();
+        p.show_rest();
+        p.start_fullscreen_poll();
+    });
+}
+
+fn wire(ui: &PillUi, open_main: impl Fn() + 'static, open_api_settings: impl Fn() + 'static) {
+    ui.pill.on_hover_changed(|hover| {
+        with_pill(|p| {
+            p.hover = hover;
+            p.show_rest_if_idle();
+        });
+    });
+    ui.pill.on_drag_moved(|dx, dy| {
+        with_pill(|p| p.drag_by(dx, dy));
+    });
+    ui.pill.on_drag_ended(|| {
+        with_pill(|p| p.drop_here());
+    });
+    ui.pill.on_action_clicked(|| {
+        with_pill(|p| p.action_clicked());
+    });
+    ui.pill.on_body_clicked(move || {
+        let setup = with_pill(|p| p.body_clicked()).unwrap_or(false);
+        if !setup {
+            open_main();
+        }
+    });
+    let rt = Arc::clone(&ui.rt);
+    ui.setup.on_download(move || {
+        rt.send(AppCommand::DownloadRecommended);
+    });
+    ui.setup.on_connect_api(move || {
+        with_pill(|p| {
+            // Intentionally ignore: hiding is best-effort.
+            let _ = p.setup.hide();
+        });
+        open_api_settings();
+    });
+    ui.setup.on_dismiss(|| {
+        with_pill(|p| {
+            // Intentionally ignore: hiding is best-effort.
+            let _ = p.setup.hide();
+        });
+    });
+}
+
+impl PillUi {
+    fn scale(&self) -> f32 {
+        self.pill.window().scale_factor()
+    }
+
+    fn set_prefs(&mut self, prefs: Prefs, cloud: bool, needs_setup: bool) {
+        let accent_changed = prefs.accent != self.prefs.accent;
+        self.prefs = prefs;
+        self.cloud = cloud;
+        self.needs_setup = needs_setup;
+        if accent_changed {
+            self.apply_accent();
+        }
+        self.pill.set_cloud(cloud);
+        self.pill.set_needs_setup(needs_setup);
+        self.refresh_visibility();
+        self.show_rest_if_idle();
+    }
+
+    fn apply_accent(&self) {
+        let (a, b) = self.prefs.accent.stops();
+        let color =
+            |rgb: u32| slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+        let g = self.pill.global::<AccentGlobal>();
+        g.set_a(color(a));
+        g.set_b(color(b));
+        let g = self.stitch.global::<AccentGlobal>();
+        g.set_a(color(a));
+        g.set_b(color(b));
+        let g = self.setup.global::<AccentGlobal>();
+        g.set_a(color(a));
+        g.set_b(color(b));
+    }
+
+    fn set_typing(&mut self, typing: bool) {
+        if typing && self.view.mode == "suggest" {
+            // Typing again drops the waiting suggestion.
+            self.show_rest();
+        }
+        self.pill.set_dimmed(typing && self.view.mode == "idle");
+    }
+
+    fn visible_allowed(&self) -> bool {
+        !self.prefs.pill_hidden && !self.fullscreen
+    }
+
+    fn refresh_visibility(&mut self) {
+        let want = self.visible_allowed();
+        if want && !self.shown_pill {
+            self.show_pill_window();
+        } else if !want && self.shown_pill {
+            if let Some(h) = hwnd_of(self.pill.window()) {
+                shell::show_no_activate(h, false);
+            }
+            self.shown_pill = false;
+        }
+    }
+
+    fn show_pill_window(&mut self) {
+        // Intentionally ignore: showing is best-effort; the pill is optional chrome.
+        let _ = self.pill.show();
+        if let Some(h) = hwnd_of(self.pill.window()) {
+            shell::configure_overlay(h, OverlayKind::Pill);
+        }
+        self.shown_pill = true;
+        self.place_home();
+        self.resize_to(self.window_size, true);
+    }
+
+    fn start_fullscreen_poll(&mut self) {
+        self.fullscreen_poll
+            .start(TimerMode::Repeated, FULLSCREEN_POLL, || {
+                with_pill(|p| {
+                    let full = shell::fullscreen_app_active();
+                    if full != p.fullscreen {
+                        p.fullscreen = full;
+                        p.refresh_visibility();
+                    }
+                    // A stuck "working" state returns to rest.
+                    if let Some(t) = p.working_since
+                        && t.elapsed() > WORKING_LIMIT
+                    {
+                        p.show_rest();
+                    }
+                });
+            });
+    }
+
+    // ---- placement ----------------------------------------------------------------------
+
+    fn current_work_area(&self) -> (i32, i32, i32, i32) {
+        let pos = self.pill.window().position();
+        shell::work_area_at(pos.x, pos.y).unwrap_or((0, 0, 1920, 1040))
+    }
+
+    fn place_home(&mut self) {
+        let work = shell::work_area_at(0, 0).unwrap_or((0, 0, 1920, 1040));
+        let key = monitor_key(work);
+        let (fx, fy) = self
+            .state
+            .prefs
+            .pill_position(&key)
+            .ok()
+            .flatten()
+            .unwrap_or((0.5, 1.0));
+        let size = self.physical_size(self.window_size);
+        let x = work.0 + ((work.2 - size.0).max(0) as f32 * fx) as i32;
+        let y = work.1 + ((work.3 - size.1).max(0) as f32 * fy) as i32
+            - if fy >= 0.99 { EDGE_MARGIN } else { 0 };
+        self.pill.window().set_position(PhysicalPosition::new(x, y));
+    }
+
+    fn physical_size(&self, logical: (f32, f32)) -> (i32, i32) {
+        let s = self.scale();
+        ((logical.0 * s).ceil() as i32, (logical.1 * s).ceil() as i32)
+    }
+
+    fn drag_by(&mut self, dx: f32, dy: f32) {
+        let win = self.pill.window();
+        let s = win.scale_factor();
+        let pos = win.position();
+        win.set_position(PhysicalPosition::new(
+            pos.x + (dx * s).round() as i32,
+            pos.y + (dy * s).round() as i32,
+        ));
+    }
+
+    fn drop_here(&mut self) {
+        let work = self.current_work_area();
+        let pos = self.pill.window().position();
+        let size = self.physical_size(self.window_size);
+        let ((x, y), (fx, fy)) = snap((pos.x, pos.y), size, work);
+        self.pill.window().set_position(PhysicalPosition::new(x, y));
+        if let Err(err) = self
+            .state
+            .prefs
+            .set_pill_position(&monitor_key(work), fx, fy)
+        {
+            tracing::warn!(error = %err, "failed to remember the pill position");
+        }
+    }
+
+    fn resize_to(&mut self, logical: (f32, f32), immediate: bool) {
+        let (cur_w, cur_h) = self.window_size;
+        let grow = logical.0 > cur_w || logical.1 > cur_h;
+        self.window_size = logical;
+        self.pill.set_pill_w(logical.0);
+        self.pill.set_pill_h(logical.1);
+        let apply = move || {
+            with_pill(|p| {
+                p.pill
+                    .window()
+                    .set_size(LogicalSize::new(p.window_size.0, p.window_size.1));
+                p.keep_on_screen();
+            });
+        };
+        if grow || immediate || self.reduced_motion {
+            self.shrink.stop();
+            // Grow the window first so the morph has room.
+            self.pill
+                .window()
+                .set_size(LogicalSize::new(logical.0.max(cur_w), logical.1.max(cur_h)));
+            if !grow || immediate || self.reduced_motion {
+                apply();
+            }
+        } else {
+            self.shrink
+                .start(TimerMode::SingleShot, SHRINK_DELAY, apply);
+        }
+        self.keep_on_screen();
+    }
+
+    fn keep_on_screen(&self) {
+        let work = self.current_work_area();
+        let win = self.pill.window();
+        let pos = win.position();
+        let size = win.size();
+        let x = pos
+            .x
+            .clamp(work.0, (work.0 + work.2 - size.width as i32).max(work.0));
+        let y = pos
+            .y
+            .clamp(work.1, (work.1 + work.3 - size.height as i32).max(work.1));
+        if (x, y) != (pos.x, pos.y) {
+            win.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+
+    // ---- states -------------------------------------------------------------------------
+
+    fn show_rest_if_idle(&mut self) {
+        if self.view.mode == "idle" {
+            self.show_rest();
+        }
+    }
+
+    fn show_rest(&mut self) {
+        if self.view.mode == "suggest" {
+            self.rt.send(AppCommand::SuggestionVisible(false));
+        }
+        self.revert.stop();
+        self.working_since = None;
+        self.view = PillView::idle();
+        let label = rest_label(&self.prefs, self.cloud, self.needs_setup);
+        self.pill.set_mode("idle".into());
+        self.pill.set_label("".into());
+        self.pill.set_action_label("".into());
+        self.pill.set_hover_label(label.clone().into());
+        let size = size_for("idle", &label, "", self.hover, self.cloud);
+        self.resize_to(size, false);
+    }
+
+    fn show_view(&mut self, view: PillView, anchor: Option<ScreenRect>) {
+        if !self.visible_allowed() {
+            self.view = view;
+            return;
+        }
+        if view.mode == "idle" {
+            self.show_rest();
+            return;
+        }
+        self.revert.stop();
+        self.working_since = (view.mode == "working").then(Instant::now);
+        self.pill.set_mode(view.mode.into());
+        self.pill.set_label(view.label.clone().into());
+        self.pill.set_action_label(view.action.into());
+        self.pill.set_dimmed(false);
+        let size = size_for(view.mode, &view.label, view.action, false, self.cloud);
+        self.step_away_from(anchor, size);
+        self.resize_to(size, false);
+        if let Some(dwell) = view.dwell {
+            self.revert.start(TimerMode::SingleShot, dwell, || {
+                with_pill(|p| p.show_rest());
+            });
+        }
+        self.view = view;
+    }
+
+    /// Moves the pill out of the way when the text caret is under it.
+    fn step_away_from(&mut self, anchor: Option<ScreenRect>, size: (f32, f32)) {
+        let Some(a) = anchor else {
+            return;
+        };
+        let pos = self.pill.window().position();
+        let (w, h) = self.physical_size(size);
+        let pad = 24;
+        let overlaps = pos.x < a.x + a.width + pad
+            && pos.x + w > a.x - pad
+            && pos.y < a.y + a.height + pad
+            && pos.y + h > a.y - pad;
+        if overlaps {
+            let above = a.y - h - pad;
+            let y = if above > 0 {
+                above
+            } else {
+                a.y + a.height + pad
+            };
+            self.pill
+                .window()
+                .set_position(PhysicalPosition::new(pos.x, y));
+        }
+    }
+
+    fn apply_status(&mut self, status: &AutoStatus, anchor: Option<ScreenRect>) {
+        // The pill remembers that setup is needed so rest state invites setup.
+        match status {
+            AutoStatus::NeedsSetup => self.needs_setup = true,
+            AutoStatus::Fixed { .. }
+            | AutoStatus::LooksGood
+            | AutoStatus::Checking
+            | AutoStatus::Suggestion { .. } => self.needs_setup = false,
+            _ => {}
+        }
+        self.pill.set_needs_setup(self.needs_setup);
+        let view = view_for(status);
+        self.show_view(view, anchor);
+        match status {
+            AutoStatus::Fixed { words } => {
+                self.play_stitch(anchor);
+                self.play_fix(*words);
+            }
+            AutoStatus::Suggestion { .. } => {
+                self.play(Cue::Soft, true);
+                self.rt.send(AppCommand::SuggestionVisible(true));
+            }
+            AutoStatus::Idle
+            | AutoStatus::LooksGood
+            | AutoStatus::SkippedNotEnglish
+            | AutoStatus::Checking
+            | AutoStatus::WakingUp
+            | AutoStatus::NeedsSetup
+            | AutoStatus::CantEdit(_)
+            | AutoStatus::EngineProblem(_) => {}
+        }
+        if !matches!(status, AutoStatus::Suggestion { .. }) {
+            self.rt.send(AppCommand::SuggestionVisible(false));
+        }
+    }
+
+    fn action_clicked(&mut self) {
+        match self.view.action {
+            "Undo" => self.rt.send(AppCommand::UndoAuto),
+            "Accept" => self.rt.send(AppCommand::AcceptSuggestion),
+            "Set up" => {
+                self.open_setup();
+            }
+            _ => {}
+        }
+    }
+
+    /// Returns `true` when the click was handled by opening the setup card.
+    fn body_clicked(&mut self) -> bool {
+        if self.needs_setup || self.view.mode == "setup" {
+            self.open_setup();
+            return true;
+        }
+        false
+    }
+
+    fn open_setup(&mut self) {
+        self.rt.send(AppCommand::PrepareSetupCard);
+        let pos = self.pill.window().position();
+        let size = self.setup.window().size();
+        let work = self.current_work_area();
+        let x = pos
+            .x
+            .clamp(work.0, (work.0 + work.2 - size.width as i32).max(work.0));
+        let above = pos.y - size.height as i32 - EDGE_MARGIN;
+        let y = if above > work.1 {
+            above
+        } else {
+            pos.y + EDGE_MARGIN * 3
+        };
+        self.setup
+            .window()
+            .set_position(PhysicalPosition::new(x, y));
+        // Intentionally ignore: showing is best-effort.
+        let _ = self.setup.show();
+        if let Some(h) = hwnd_of(self.setup.window()) {
+            shell::configure_overlay(h, OverlayKind::Pill);
+        }
+    }
+
+    /// Fills in the recommendation text on the setup card.
+    pub fn set_recommendation(&self, label: String) {
+        self.setup.set_recommended_label(label.into());
+    }
+
+    // ---- stitch and sound ---------------------------------------------------------------
+
+    fn play_stitch(&mut self, anchor: Option<ScreenRect>) {
+        // Only a real caret rectangle gives a trustworthy place; a whole-field rectangle
+        // would draw the thread in the wrong spot, so the pill alone carries the feedback.
+        let Some(a) = anchor.filter(|a| a.height > 0 && a.height < 48) else {
+            return;
+        };
+        if !self.visible_allowed() {
+            return;
+        }
+        let scale = self.stitch.window().scale_factor();
+        let width = (160.0 * scale) as i32;
+        let height = (8.0 * scale).ceil() as i32;
+        let x = (a.x - width + (a.width.max(1))).max(0);
+        let y = a.y + a.height + 1;
+        self.stitch.set_run(false);
+        self.stitch.window().set_size(LogicalSize::new(160.0, 8.0));
+        self.stitch
+            .window()
+            .set_position(PhysicalPosition::new(x, y));
+        // Intentionally ignore: showing is best-effort.
+        let _ = self.stitch.show();
+        if let Some(h) = hwnd_of(self.stitch.window()) {
+            shell::configure_overlay(h, OverlayKind::Stitch);
+            shell::place_no_activate(h, x, y, width, height);
+        }
+        self.stitch.set_run(true);
+        self.stitch_hide
+            .start(TimerMode::SingleShot, Duration::from_millis(760), || {
+                with_pill(|p| {
+                    p.stitch.set_run(false);
+                    // Intentionally ignore: hiding is best-effort.
+                    let _ = p.stitch.hide();
+                });
+            });
+    }
+
+    fn play_fix(&mut self, words: usize) {
+        if !self.prefs.sound_enabled || !self.gate.allow(Instant::now(), true) {
+            return;
+        }
+        let volume = self.prefs.sound_volume;
+        shell::play_wav(Arc::new(render(Cue::Tick, volume)));
+        // The two notes land as the thread is pulled through.
+        self.pending_sound.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(360),
+            move || {
+                shell::play_wav(Arc::new(render(Cue::Fix { fixes: words }, volume)));
+            },
+        );
+    }
+
+    fn play(&mut self, cue: Cue, automatic: bool) {
+        if !self.prefs.sound_enabled || !self.gate.allow(Instant::now(), automatic) {
+            return;
+        }
+        shell::play_wav(Arc::new(render(cue, self.prefs.sound_volume)));
+    }
+}
+
+/// Shows the setup card's recommendation (called from the UI thread via `on_ui`-style posts).
+pub fn post_recommendation(label: String) {
+    on_ui(move |p| p.set_recommendation(label));
+}
+
+/// Accent label used in the settings drop-down order.
+pub fn accent_from_index(index: i32) -> Accent {
+    match index {
+        1 => Accent::Dusk,
+        2 => Accent::Sage,
+        _ => Accent::LavenderMint,
+    }
+}
+
+/// Settings drop-down index of an accent.
+pub fn index_of_accent(accent: Accent) -> i32 {
+    match accent {
+        Accent::LavenderMint => 0,
+        Accent::Dusk => 1,
+        Accent::Sage => 2,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_shows_undo_for_three_seconds() {
+        let v = view_for(&AutoStatus::Fixed { words: 3 });
+        assert_eq!(v.mode, "done");
+        assert_eq!(v.label, "Fixed 3 words");
+        assert_eq!(v.action, "Undo");
+        assert_eq!(v.dwell, Some(Duration::from_millis(3000)));
+    }
+
+    #[test]
+    fn needs_setup_never_says_looks_good() {
+        let v = view_for(&AutoStatus::NeedsSetup);
+        assert_eq!(v.mode, "setup");
+        assert!(v.label.contains("Pick a model or connect an API"));
+        assert!(!v.label.to_lowercase().contains("looks good"));
+        assert_eq!(v.action, "Set up");
+    }
+
+    #[test]
+    fn rest_is_a_thin_thread_and_expands_on_hover() {
+        assert_eq!(size_for("idle", "Local", "", false, false), (36.0, 10.0));
+        let (w, h) = size_for("idle", "Local", "", true, false);
+        assert!(w > 60.0 && w < 140.0);
+        assert_eq!(h, 28.0);
+    }
+
+    #[test]
+    fn card_width_stays_within_the_limit() {
+        let long = "x".repeat(200);
+        let (w, _) = size_for("info", &long, "", false, true);
+        assert!(w <= 360.0);
+    }
+
+    #[test]
+    fn dropping_near_an_edge_snaps_to_it() {
+        let work = (0, 0, 1920, 1040);
+        let ((x, y), (fx, fy)) = snap((10, 500), (100, 28), work);
+        assert_eq!(x, EDGE_MARGIN);
+        assert_eq!(y, 500);
+        assert!(fx.abs() < 0.01);
+        assert!(fy > 0.0 && fy < 1.0);
+        let ((x2, _), _) = snap((1800, 500), (100, 28), work);
+        assert_eq!(x2, 1920 - 100 - EDGE_MARGIN);
+    }
+
+    #[test]
+    fn dropping_far_offscreen_is_pulled_back() {
+        let work = (0, 0, 1920, 1040);
+        let ((x, y), _) = snap((5000, -300), (100, 28), work);
+        assert!(x <= 1920 - 100);
+        assert!(y >= 0);
+    }
+
+    #[test]
+    fn accent_index_round_trips() {
+        for i in 0..3 {
+            assert_eq!(index_of_accent(accent_from_index(i)), i);
+        }
+    }
+}

@@ -1,0 +1,110 @@
+import { Palette, Accent, Motion } from "../theme.slint";
+import { StitchDots } from "pill.slint";
+
+component SetupButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 28px;
+    border-radius: 14px;
+    background: !root.enabled ? Palette.ink-glass-2.with-alpha(0.12)
+        : root.primary ? Accent.a.with-alpha(touch.has-hover ? 0.42 : 0.30)
+        : Palette.ink-glass-2.with-alpha(touch.has-hover ? 0.22 : 0.12);
+    animate background { duration: Motion.micro; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    Text {
+        text: root.text;
+        color: Palette.ink-glass-1;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The tiny first-run card: the recommended local model, or connect an API.
+export component SetupWindow inherits Window {
+    title: "Handcraft setup";
+    always-on-top: true;
+    no-frame: true;
+    background: transparent;
+    width: 320px;
+    height: 164px;
+    default-font-family: Palette.font-ui;
+    default-font-size: 12px;
+
+    in property <string> recommended-label: "";
+    in property <string> progress-text: "";
+    in property <bool> busy: false;
+    callback download();
+    callback connect-api();
+    callback dismiss();
+
+    Rectangle {
+        border-radius: 16px;
+        background: Palette.glass;
+        border-width: 1px;
+        border-color: Palette.glass-edge;
+
+        Rectangle {
+            x: 16px;
+            y: 0;
+            width: parent.width - 32px;
+            height: 1px;
+            background: @linear-gradient(90deg, Palette.glass-highlight 0%, transparent 100%);
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                StitchDots { count: 4; lit: 4; y: 4px; }
+                Text {
+                    text: "Pick a model or connect an API to start";
+                    color: Palette.ink-glass-1;
+                    font-size: 13px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            Text {
+                text: root.progress-text != "" ? root.progress-text
+                    : root.recommended-label != "" ? "Recommended for this PC: " + root.recommended-label
+                    : "Handcraft fixes your writing here, on this PC.";
+                color: Palette.ink-glass-2;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                SetupButton {
+                    text: root.busy ? "Downloading…" : "Get the model";
+                    primary: true;
+                    enabled: !root.busy && root.recommended-label != "";
+                    clicked => { root.download(); }
+                }
+                SetupButton {
+                    text: "Connect an API";
+                    clicked => { root.connect-api(); }
+                }
+                SetupButton {
+                    text: "Not now";
+                    clicked => { root.dismiss(); }
+                }
+            }
+        }
+    }
+}

@@ -72,6 +72,10 @@ pub struct AppState {
     pub prefs: Arc<PrefsStore>,
     /// Hides the console window of spawned `curl` processes.
     pub api_command_hook: CommandHook,
+    /// Cached preferences (the settings database is read once, then kept here).
+    pub prefs_cache: RwLock<Prefs>,
+    /// Input seen before this moment is our own (a paste, an undo) and is not typing.
+    pub quiet_until: Mutex<std::time::Instant>,
     /// Auto mode controller, set once the UI exists.
     pub auto: std::sync::OnceLock<Arc<handcraft_core::autofix::AutoFixController>>,
     /// Installed model manager.
@@ -133,6 +137,7 @@ impl AppState {
             Arc::clone(&cache),
         ));
 
+        let initial_prefs = prefs.load().unwrap_or_default();
         let mut initial_model = None;
         match models.active() {
             Ok(Some(installed)) => {
@@ -157,6 +162,8 @@ impl AppState {
             engine_cfg,
             prefs,
             api_command_hook,
+            prefs_cache: RwLock::new(initial_prefs),
+            quiet_until: Mutex::new(std::time::Instant::now()),
             auto: std::sync::OnceLock::new(),
             models,
             assist,
@@ -221,9 +228,41 @@ impl AppState {
             .unwrap_or(Readiness::NeedsSetup)
     }
 
-    /// Current preferences (defaults when the store cannot be read).
+    /// Current preferences.
     pub fn prefs_now(&self) -> Prefs {
-        self.prefs.load().unwrap_or_default()
+        match self.prefs_cache.read() {
+            Ok(g) => g.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    /// Saves preferences and updates the cache.
+    pub fn set_prefs(&self, prefs: Prefs) {
+        if let Err(err) = self.prefs.save(&prefs) {
+            tracing::warn!(error = %err, "failed to save preferences");
+        }
+        match self.prefs_cache.write() {
+            Ok(mut g) => *g = prefs,
+            Err(p) => *p.into_inner() = prefs,
+        }
+    }
+
+    /// Marks the next `millis` of input as ours (a paste or an undo), not the person typing.
+    pub fn ignore_input_for(&self, millis: u64) {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(millis);
+        match self.quiet_until.lock() {
+            Ok(mut g) => *g = until,
+            Err(p) => *p.into_inner() = until,
+        }
+    }
+
+    /// `true` while input should be treated as our own.
+    pub fn input_is_ours(&self) -> bool {
+        let until = match self.quiet_until.lock() {
+            Ok(g) => *g,
+            Err(p) => *p.into_inner(),
+        };
+        std::time::Instant::now() < until
     }
 
     /// Applies the stored engine choice: connects the API (freeing the local model) or

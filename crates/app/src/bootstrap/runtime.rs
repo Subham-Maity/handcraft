@@ -126,6 +126,24 @@ pub enum AppCommand {
     ImportGgufDialog,
     /// Periodically check whether the inference worker has exceeded `WORKER_IDLE_TIMEOUT`.
     CheckIdleUnload,
+    /// Starts auto mode (called once the windows exist).
+    StartAuto,
+    /// Undo the last automatic fix.
+    UndoAuto,
+    /// Accept the suggestion waiting in the pill.
+    AcceptSuggestion,
+    /// A suggestion appeared or went away (the Tab shortcut follows it).
+    SuggestionVisible(bool),
+    /// Pause or resume auto mode in the app being typed in.
+    PauseCurrentApp,
+    /// Hide or show the pill.
+    TogglePill,
+    /// Save preferences edited in Settings.
+    SavePrefs(Box<handcraft_core::prefs::Prefs>),
+    /// Look up the recommended model for the setup card.
+    PrepareSetupCard,
+    /// Download the recommended model and make it active.
+    DownloadRecommended,
     /// Request graceful shutdown of the background runtime.
     Shutdown,
 }

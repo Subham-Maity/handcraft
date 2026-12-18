@@ -1,4 +1,4 @@
-import { CheckBox, ComboBox, LineEdit, Button } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, Button, Slider, ScrollView } from "std-widgets.slint";
 import { Palette, Type, Space } from "../theme.slint";
 
 export component SettingsPage inherits Rectangle {
@@ -13,6 +13,16 @@ export component SettingsPage inherits Rectangle {
     in property <bool> api-connected: false;
     in property <string> api-status-text: "Local model mode";
     in property <string> api-recommendation: "";
+    in-out property <bool> auto-enabled: true;
+    in-out property <bool> api-auto-opt-in: false;
+    in-out property <bool> api-all-apps: false;
+    in-out property <string> api-allowed-apps: "";
+    in-out property <string> blocked-apps: "";
+    in-out property <bool> pill-hidden: false;
+    in-out property <bool> sound-enabled: true;
+    in-out property <float> sound-volume: 50;
+    in-out property <int> accent-index: 0;
+    callback prefs-changed();
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
     callback test-api(int, string, string, string);
@@ -38,6 +48,7 @@ export component SettingsPage inherits Rectangle {
 
     background: transparent;
 
+    ScrollView {
     VerticalLayout {
         padding: Space.s16;
         spacing: Space.s16;
@@ -175,6 +186,163 @@ export component SettingsPage inherits Rectangle {
             }
         }
 
+        // Auto mode section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "Auto mode";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                CheckBox {
+                    text: "Fix the sentence I just wrote, quietly, when I pause";
+                    checked <=> root.auto-enabled;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                CheckBox {
+                    text: "Let auto mode send sentences to my API provider";
+                    enabled: root.api-connected;
+                    checked <=> root.api-auto-opt-in;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                Text {
+                    text: "With an API engine, each sentence you pause on is sent to your provider. Nothing is sent until you tick this box, and only from the apps you allow below. The local model never sends anything.";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                    wrap: word-wrap;
+                }
+
+                CheckBox {
+                    text: "Allow the API in every app";
+                    enabled: root.api-connected && root.api-auto-opt-in;
+                    checked <=> root.api-all-apps;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                Text {
+                    text: "Apps allowed to use the API (program names, comma separated)";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                }
+                LineEdit {
+                    enabled: root.api-connected && root.api-auto-opt-in && !root.api-all-apps;
+                    placeholder-text: "winword.exe, notepad.exe";
+                    text <=> root.api-allowed-apps;
+                    edited => { root.prefs-changed(); }
+                }
+
+                Text {
+                    text: "Apps where auto mode stays off (program names, comma separated)";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                }
+                LineEdit {
+                    placeholder-text: "code.exe";
+                    text <=> root.blocked-apps;
+                    edited => { root.prefs-changed(); }
+                }
+
+                Text {
+                    text: "Tip: press Ctrl+Alt+P to pause auto mode in the app you are typing in.";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Look and sound section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "Pill and sound";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                CheckBox {
+                    text: "Hide the pill completely (Ctrl+Alt+H brings it back)";
+                    checked <=> root.pill-hidden;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                CheckBox {
+                    text: "Play soft sounds";
+                    checked <=> root.sound-enabled;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Volume";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 0;
+                        maximum: 100;
+                        enabled: root.sound-enabled;
+                        value <=> root.sound-volume;
+                        released(v) => { root.prefs-changed(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Accent";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        model: ["Lavender and mint", "Dusk", "Sage"];
+                        current-index <=> root.accent-index;
+                        selected(v) => { root.prefs-changed(); }
+                    }
+                }
+
+                Text {
+                    text: "Ctrl+Alt+Z undoes the last automatic fix. Ctrl+Z in the app works too.";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-2;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
         // Hotkey section
         Rectangle {
             background: Palette.stone-800;
@@ -262,5 +430,6 @@ export component SettingsPage inherits Rectangle {
                 }
             }
         }
+    }
     }
 }

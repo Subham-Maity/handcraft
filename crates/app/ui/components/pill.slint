@@ -1,0 +1,195 @@
+import { Palette, Accent, Motion } from "../theme.slint";
+
+// A row of small dots in the accent gradient: the "stitch" motif.
+// `lit` is how many dots are lit (0..count); used as the working indicator.
+export component StitchDots inherits Rectangle {
+    in property <int> count: 5;
+    in property <float> lit: 5;
+    in property <length> dot: 3px;
+    in property <length> gap: 3px;
+    width: root.count * (root.dot + root.gap) - root.gap;
+    height: root.dot;
+    background: transparent;
+
+    for i in root.count: Rectangle {
+        x: i * (root.dot + root.gap);
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
+        background: Accent.a.mix(Accent.b, i / (root.count - 1));
+        opacity: clamp(root.lit - i, 0.25, 1.0);
+        animate opacity { duration: Motion.content; }
+    }
+}
+
+// The floating pill. The Rust side owns the window size; this component draws the pill
+// inside it and animates width, height and radius together (a quiet morph).
+export component PillWindow inherits Window {
+    title: "Handcraft";
+    always-on-top: true;
+    no-frame: true;
+    background: transparent;
+    default-font-family: Palette.font-ui;
+    default-font-size: 12px;
+
+    // "idle" | "working" | "done" | "suggest" | "setup" | "info" | "error"
+    in property <string> mode: "idle";
+    in property <string> label: "";
+    in property <string> action-label: "";
+    in property <string> hover-label: "Local";
+    in property <bool> cloud: false;
+    in property <bool> needs-setup: false;
+    in property <bool> dimmed: false;
+    in property <bool> reduced-motion: false;
+    in property <length> pill-w: 36px;
+    in property <length> pill-h: 4px;
+    out property <bool> hovered: body.has-hover;
+    callback action-clicked();
+    callback body-clicked();
+    callback hover-changed(bool);
+    callback drag-moved(length, length);
+    callback drag-ended();
+
+    property <bool> compact: root.mode == "idle" && !body.has-hover;
+    property <int> tick: 0;
+    property <bool> dragging: false;
+
+    Timer {
+        running: root.mode == "working" && !root.reduced-motion;
+        interval: 140ms;
+        triggered => { root.tick += 1; }
+    }
+
+    changed hovered => { root.hover-changed(root.hovered); }
+
+    pill := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.pill-w;
+        height: root.pill-h;
+        border-radius: self.height / 2;
+        background: root.compact ? transparent : Palette.glass;
+        border-width: root.compact ? 0px : 1px;
+        border-color: Palette.glass-edge;
+        opacity: root.dimmed ? 0.35 : 1.0;
+        clip: true;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.label != "" ? root.label : "Handcraft";
+
+        animate width, height {
+            duration: root.reduced-motion ? 0ms : Motion.settle;
+            easing: cubic-bezier(0.3, 1.25, 0.4, 1);
+        }
+        animate background, border-width { duration: Motion.content; }
+        animate opacity { duration: 200ms; }
+
+        // Edge light: brighter at the top-left, fading out.
+        Rectangle {
+            x: parent.height / 2;
+            y: 0;
+            width: parent.width - parent.height;
+            height: 1px;
+            visible: !root.compact;
+            background: @linear-gradient(90deg, Palette.glass-highlight 0%, transparent 100%);
+        }
+
+        // Resting state: a thin thread of dots in the accent colour.
+        if root.compact: StitchDots {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            count: 6;
+            lit: root.needs-setup ? 2 : 6;
+            dot: 3px;
+            gap: 3px;
+            opacity: root.needs-setup ? 0.9 : 0.55;
+        }
+
+        // Content appears after the container has settled.
+        if !root.compact: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 8px;
+            alignment: start;
+
+            StitchDots {
+                y: (parent.height - self.height) / 2;
+                count: 4;
+                lit: root.mode == "working" ? (root.tick - (root.tick / 5) * 5) + 1 : 4;
+                dot: 3px;
+                gap: 2px;
+                visible: root.mode == "working" || root.mode == "done";
+            }
+
+            Text {
+                text: root.mode == "idle" ? root.hover-label : root.label;
+                color: root.mode == "error" ? Palette.warn : Palette.ink-glass-1;
+                font-size: 12px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.cloud: Rectangle {
+                width: 6px;
+                height: 6px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3px;
+                background: transparent;
+                border-width: 1px;
+                border-color: Accent.a;
+                accessible-role: AccessibleRole.text;
+                accessible-label: "Cloud engine: text is sent to your API provider";
+            }
+
+            if root.action-label != "": Rectangle {
+                width: action-text.preferred-width + 14px;
+                height: parent.height - 8px;
+                y: 4px;
+                border-radius: self.height / 2;
+                background: action-touch.has-hover ? Accent.a.with-alpha(0.28) : Accent.a.with-alpha(0.16);
+                animate background { duration: Motion.micro; }
+                accessible-role: AccessibleRole.button;
+                accessible-label: root.action-label;
+                action-text := Text {
+                    text: root.action-label;
+                    color: Palette.ink-glass-1;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                action-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.action-clicked(); }
+                }
+            }
+        }
+    }
+
+    body := TouchArea {
+        z: -1;
+        width: root.pill-w;
+        height: root.pill-h;
+        mouse-cursor: MouseCursor.default;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.dragging = false;
+            }
+            if e.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.drag-ended();
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.dragging = true;
+                root.drag-moved(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            }
+        }
+        clicked => {
+            if !root.dragging {
+                root.body-clicked();
+            }
+        }
+    }
+}
