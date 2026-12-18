@@ -345,7 +345,7 @@ pub async fn handle_hotkey_pressed(state: Arc<AppState>, popup_weak: Weak<PopupW
         .unwrap_or_default();
 
     let mut view = PopupState {
-        status: if state.active_model_config().is_some() {
+        status: if state.readiness().is_ready() {
             PopupStatus::Working
         } else {
             PopupStatus::NoModel
@@ -585,7 +585,7 @@ async fn start_followup_assist(
         session.quick_fix_checked = false;
         session.suggestions.clear();
 
-        session.view.status = if state.active_model_config().is_some() {
+        session.view.status = if state.readiness().is_ready() {
             PopupStatus::Working
         } else {
             PopupStatus::NoModel
@@ -781,7 +781,7 @@ async fn stream_assist_events(
                 }
             }
             AssistEvent::Error(msg) => {
-                if state.active_model_config().is_none() {
+                if !state.readiness().is_ready() {
                     v.status = PopupStatus::NoModel;
                 } else {
                     v.status = PopupStatus::Error;

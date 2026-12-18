@@ -38,6 +38,10 @@ pub async fn handle_load_settings(state: Arc<AppState>, weak: Weak<MainWindow>) 
     };
 
     push_run_on_startup(&weak, enabled);
+
+    // Restore the saved engine (API key comes from the OS vault, never from a file).
+    state.apply_engine_choice().await;
+    push_api_state(&state, &weak);
 }
 
 /// Updates OS autostart registration and reconciles the UI toggle.
@@ -109,6 +113,189 @@ fn push_run_on_startup(weak: &Weak<MainWindow>, enabled: bool) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = weak.upgrade() {
             win.set_run_on_startup(enabled);
+        }
+    });
+}
+
+/// Pushes the connected-API state (never the key) to the settings page.
+pub fn push_api_state(state: &AppState, weak: &Weak<MainWindow>) {
+    let connected = matches!(state.engine_cfg.api_config(), Ok(Some(_)))
+        && matches!(
+            state.engine_cfg.choice(),
+            Ok(handcraft_core::engine_config::EngineChoice::Api)
+        );
+    let text = match state.engine_cfg.api_settings() {
+        Ok(Some(api)) if connected => format!(
+            "Connected: {} ({}). Local model unloaded. Text you fix is sent to this provider.",
+            api.provider.display_name(),
+            if api.model.is_empty() {
+                api.provider.default_model()
+            } else {
+                api.model.as_str()
+            }
+        ),
+        _ => "Local model mode. Nothing leaves this PC.".to_string(),
+    };
+    let weak = weak.clone();
+    // Intentionally ignore: UI event loop may have already exited during shutdown.
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            win.set_api_connected(connected);
+            win.set_api_status_text(text.into());
+        }
+    });
+}
+
+fn set_api_status(weak: &Weak<MainWindow>, text: String, clear_key: bool) {
+    let weak = weak.clone();
+    // Intentionally ignore: UI event loop may have already exited during shutdown.
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            win.set_api_status_text(text.into());
+            if clear_key {
+                win.set_api_key(slint::SharedString::default());
+            }
+        }
+    });
+}
+
+fn build_api_settings(
+    provider_index: i32,
+    base_url: &str,
+    model: &str,
+) -> Result<handcraft_core::engine_config::ApiSettings, &'static str> {
+    use handcraft_core::inference::ApiProvider;
+    let provider = ApiProvider::from_index(provider_index);
+    let base = base_url.trim();
+    if provider == ApiProvider::Custom && base.is_empty() {
+        return Err("Enter the base URL of your provider.");
+    }
+    Ok(handcraft_core::engine_config::ApiSettings {
+        provider,
+        model: model.trim().to_string(),
+        base_url: (provider == ApiProvider::Custom).then(|| base.to_string()),
+    })
+}
+
+/// Tests the typed key without saving it anywhere.
+pub async fn handle_test_api(
+    state: Arc<AppState>,
+    weak: Weak<MainWindow>,
+    provider_index: i32,
+    base_url: String,
+    api_key: String,
+    model: String,
+) {
+    use handcraft_core::inference::{ApiConfig, ApiInferenceEngine};
+    if api_key.trim().is_empty() {
+        set_api_status(&weak, "Enter an API key to test.".to_string(), false);
+        return;
+    }
+    let api = match build_api_settings(provider_index, &base_url, &model) {
+        Ok(api) => api,
+        Err(msg) => {
+            set_api_status(&weak, msg.to_string(), false);
+            return;
+        }
+    };
+    set_api_status(&weak, "Testing…".to_string(), false);
+    let mut cfg = ApiConfig::new(api.provider, api_key.trim(), api.model)
+        .with_command_hook(Arc::clone(&state.api_command_hook));
+    if let Some(url) = api.base_url {
+        cfg = cfg.with_base_url(url);
+    }
+    let result = ApiInferenceEngine::new(cfg).test_connection().await;
+    let text = match result {
+        Ok(_) => "The key works.".to_string(),
+        Err(err) => format!("Test failed: {err}"),
+    };
+    set_api_status(&weak, text, false);
+}
+
+/// Connects an API: checks it, stores the key in the OS vault only, and frees the local model.
+pub async fn handle_connect_api(
+    state: Arc<AppState>,
+    weak: Weak<MainWindow>,
+    provider_index: i32,
+    base_url: String,
+    api_key: String,
+    model: String,
+) {
+    use handcraft_core::engine_config::EngineChoice;
+    use handcraft_core::inference::{ApiConfig, ApiInferenceEngine};
+    if api_key.trim().is_empty() {
+        set_api_status(&weak, "Enter an API key.".to_string(), false);
+        return;
+    }
+    let api = match build_api_settings(provider_index, &base_url, &model) {
+        Ok(api) => api,
+        Err(msg) => {
+            set_api_status(&weak, msg.to_string(), false);
+            return;
+        }
+    };
+    set_api_status(&weak, "Checking the key…".to_string(), false);
+    let mut cfg = ApiConfig::new(api.provider, api_key.trim(), api.model.clone())
+        .with_command_hook(Arc::clone(&state.api_command_hook));
+    if let Some(url) = api.base_url.clone() {
+        cfg = cfg.with_base_url(url);
+    }
+    if let Err(err) = ApiInferenceEngine::new(cfg).test_connection().await {
+        set_api_status(&weak, format!("Not connected: {err}"), false);
+        return;
+    }
+    if let Err(err) = state.engine_cfg.save_api(&api, api_key.trim()) {
+        tracing::warn!(error = %err, "failed to store api settings");
+        set_api_status(&weak, format!("Could not store the key: {err}"), false);
+        return;
+    }
+    if let Err(err) = state.engine_cfg.set_choice(EngineChoice::Api) {
+        tracing::warn!(error = %err, "failed to store engine choice");
+    }
+    state.apply_engine_choice().await;
+    if let Some(auto) = state.auto.get() {
+        auto.reset_backoff();
+    }
+    push_api_state(&state, &weak);
+    // The key now lives in the vault; drop it from the text box.
+    set_api_status(
+        &weak,
+        match state.engine_cfg.api_settings() {
+            Ok(Some(a)) => format!(
+                "Connected: {}. Local model unloaded. Text you fix is sent to this provider.",
+                a.provider.display_name()
+            ),
+            _ => "Connected.".to_string(),
+        },
+        true,
+    );
+    show_toast(&weak, "API connected", ToastKind::Success);
+}
+
+/// Disconnects the API, deletes its key from the vault and returns to the local model.
+pub async fn handle_disconnect_api(state: Arc<AppState>, weak: Weak<MainWindow>) {
+    if let Err(err) = state.engine_cfg.clear_api() {
+        tracing::warn!(error = %err, "failed to clear api settings");
+    }
+    state.apply_engine_choice().await;
+    if let Some(auto) = state.auto.get() {
+        auto.reset_backoff();
+    }
+    push_api_state(&state, &weak);
+    show_toast(&weak, "Back to the local model", ToastKind::Success);
+}
+
+/// Recommends the local model that suits this PC (from the hardware probe).
+pub async fn handle_recommend_local(state: Arc<AppState>, weak: Weak<MainWindow>) {
+    let text = match crate::ui::models::recommended_model(&state).await {
+        Some((_, label)) => format!("Recommended for this PC: {label}"),
+        None => "Open the Models tab to see what fits this PC.".to_string(),
+    };
+    let weak2 = weak.clone();
+    // Intentionally ignore: UI event loop may have already exited during shutdown.
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak2.upgrade() {
+            win.set_api_recommendation(text.into());
         }
     });
 }

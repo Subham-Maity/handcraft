@@ -217,7 +217,7 @@ export component PopupWindow inherits Window {
                 }
 
                 // Quick-fix card
-                if (root.has-quick-fix || root.quick-fix-checked) && root.popup-state != "error" && root.popup-state != "not-english": Rectangle {
+                if root.has-quick-fix && root.popup-state != "error" && root.popup-state != "not-english": Rectangle {
                     background: Palette.stone-800;
                     border-color: Palette.stone-700;
                     border-width: 1px;
@@ -254,12 +254,6 @@ export component PopupWindow inherits Window {
                             wrap: word-wrap;
                         }
 
-                        if !root.has-quick-fix && root.quick-fix-checked: Text {
-                            text: "No spelling mistakes found";
-                            color: Palette.ink-2;
-                            font-size: Type.caption;
-                            wrap: word-wrap;
-                        }
                     }
                 }
 
@@ -348,7 +342,7 @@ export component PopupWindow inherits Window {
                         alignment: space-between;
 
                         Text {
-                            text: "Download a model for more suggestions";
+                            text: "Pick a model or connect an API to start";
                             color: Palette.ink-2;
                             font-size: Type.body;
                             wrap: word-wrap;
@@ -357,9 +351,9 @@ export component PopupWindow inherits Window {
                         }
 
                         PopupActionButton {
-                            label: "Open Models";
+                            label: "Set up";
                             kind: "secondary";
-                            accessible-name: "Open Models page";
+                            accessible-name: "Set up a model or connect an API";
                             clicked => {
                                 root.open-models-clicked();
                             }

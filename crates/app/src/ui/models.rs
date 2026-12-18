@@ -307,3 +307,27 @@ async fn measure_bw_or_cached(state: &AppState) -> f64 {
         .await
         .unwrap_or(20.0)
 }
+
+/// The recommended catalog model for this PC as `(model id, short label)`.
+pub async fn recommended_model(state: &Arc<AppState>) -> Option<(String, String)> {
+    let hw = load_or_probe_hardware(state).await?;
+    let mem_bw_gbps = measure_bw_or_cached(state).await;
+    let installed = state.models.installed().unwrap_or_default();
+    let approved: Vec<_> = state.catalog.approved().cloned().collect();
+    let profile = HardwareProfile {
+        ram_total_mb: hw.total_ram_mb,
+        cpu_cores: hw.physical_cores,
+        has_avx2: hw.has_avx2,
+        mem_bandwidth_gbps: mem_bw_gbps,
+        measured_at: 0,
+    };
+    let rec = recommend_model(&approved, &profile, hw.free_disk_bytes, &installed, &[])?;
+    let model = state.catalog.by_id(&rec.model_id)?;
+    let label = format!(
+        "{} · {:.1} GB download · {} MB RAM",
+        model.display_name,
+        model.size_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+        model.ram_required_mb
+    );
+    Some((rec.model_id, label))
+}

@@ -168,43 +168,15 @@ pub fn dispatch_command(
                 api_key,
                 model,
             } => {
-                let provider_name = match provider_index {
-                    0 => "Gemini",
-                    1 => "DeepSeek",
-                    2 => "OpenAI",
-                    3 => "Claude",
-                    4 => "Nemotron",
-                    5 => "Grok",
-                    6 => "Custom",
-                    _ => "API",
-                };
-                let key_empty = api_key.trim().is_empty();
-                let url_missing = provider_index == 6 && base_url.trim().is_empty();
-                let model_label = if model.trim().is_empty() {
-                    "default".to_string()
-                } else {
-                    model.trim().to_string()
-                };
-                let weak = main_weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(win) = weak.upgrade() {
-                        if key_empty {
-                            win.set_api_connected(false);
-                            win.set_api_status_text("Please enter an API key.".into());
-                        } else if url_missing {
-                            win.set_api_connected(false);
-                            win.set_api_status_text("Please enter a custom Base URL.".into());
-                        } else {
-                            win.set_api_connected(true);
-                            win.set_api_status_text(
-                                format!(
-                                    "Connected: {provider_name} ({model_label}) — Local model unloaded"
-                                )
-                                .into(),
-                            );
-                        }
-                    }
-                });
+                settings::handle_connect_api(
+                    state,
+                    main_weak,
+                    provider_index,
+                    base_url,
+                    api_key,
+                    model,
+                )
+                .await;
             }
             AppCommand::TestApi {
                 provider_index,
@@ -212,69 +184,21 @@ pub fn dispatch_command(
                 api_key,
                 model,
             } => {
-                use handcraft_core::inference::{ApiConfig, ApiInferenceEngine, ApiProvider};
-                let provider = match provider_index {
-                    0 => ApiProvider::Gemini,
-                    1 => ApiProvider::DeepSeek,
-                    2 => ApiProvider::OpenAi,
-                    3 => ApiProvider::Claude,
-                    4 => ApiProvider::Nemotron,
-                    5 => ApiProvider::Grok,
-                    _ => ApiProvider::Custom,
-                };
-                let weak = main_weak.clone();
-                if api_key.trim().is_empty() {
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(win) = weak.upgrade() {
-                            win.set_api_status_text("Please enter an API key to test.".into());
-                        }
-                    });
-                } else if provider == ApiProvider::Custom && base_url.trim().is_empty() {
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(win) = weak.upgrade() {
-                            win.set_api_status_text(
-                                "Please enter a custom Base URL to test.".into(),
-                            );
-                        }
-                    });
-                } else {
-                    let mut cfg = ApiConfig::new(provider, api_key, model);
-                    if provider == ApiProvider::Custom {
-                        cfg = cfg.with_base_url(base_url);
-                    }
-                    let engine = ApiInferenceEngine::new(cfg);
-                    let res = engine.test_connection().await;
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(win) = weak.upgrade() {
-                            match res {
-                                Ok(_) => win.set_api_status_text("API key valid!".into()),
-                                Err(e) => {
-                                    win.set_api_status_text(format!("Test failed: {e}").into())
-                                }
-                            }
-                        }
-                    });
-                }
+                settings::handle_test_api(
+                    state,
+                    main_weak,
+                    provider_index,
+                    base_url,
+                    api_key,
+                    model,
+                )
+                .await;
             }
             AppCommand::DisconnectApi => {
-                let weak = main_weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(win) = weak.upgrade() {
-                        win.set_api_connected(false);
-                        win.set_api_status_text("Local model mode".into());
-                        win.set_api_recommendation("".into());
-                    }
-                });
+                settings::handle_disconnect_api(state, main_weak).await;
             }
             AppCommand::RecommendLocalViaApi => {
-                let weak = main_weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(win) = weak.upgrade() {
-                        win.set_api_recommendation(
-                            "Recommended for low RAM: Qwen3 0.6B (~900 MB RAM) — best fit for low-memory PCs.".into(),
-                        );
-                    }
-                });
+                settings::handle_recommend_local(state, main_weak).await;
             }
         }
     })

@@ -10,10 +10,14 @@ use handcraft_core::bridge::{CapturedText, TextBridge};
 use handcraft_core::cache::{CacheService, DefaultCacheService, SqliteCacheStore};
 use handcraft_core::catalog::{Catalog, PromptFormat};
 use handcraft_core::db::Db;
+use handcraft_core::engine_config::{EngineChoice, EngineConfigStore, Readiness};
 use handcraft_core::error::CoreError;
 use handcraft_core::hardware::HardwareProbe;
-use handcraft_core::inference::{InferenceEngine, ModelConfig, WorkerEngine};
+use handcraft_core::inference::{
+    ApiConfig, CommandHook, InferenceEngine, ModelConfig, SwitchableEngine, WorkerEngine,
+};
 use handcraft_core::models::{DefaultModelManager, InstalledModel, ModelManager};
+use handcraft_core::prefs::{Prefs, PrefsStore};
 use handcraft_core::settings::{SettingsStore, SqliteSettingsStore};
 use handcraft_os::Adapters;
 use thiserror::Error;
@@ -58,8 +62,18 @@ pub struct AppState {
     pub settings: Arc<dyn SettingsStore>,
     /// Encrypted suggestion cache service.
     pub cache: Arc<dyn CacheService>,
-    /// Inference worker engine.
+    /// Active inference engine (local worker or connected API).
     pub engine: Arc<dyn InferenceEngine>,
+    /// The switchable engine behind [`Self::engine`].
+    pub switch: Arc<SwitchableEngine>,
+    /// Engine choice, API settings and the vault-held API key.
+    pub engine_cfg: Arc<EngineConfigStore>,
+    /// Small user preferences (auto mode, sound, accent, pill position).
+    pub prefs: Arc<PrefsStore>,
+    /// Hides the console window of spawned `curl` processes.
+    pub api_command_hook: CommandHook,
+    /// Auto mode controller, set once the UI exists.
+    pub auto: std::sync::OnceLock<Arc<handcraft_core::autofix::AutoFixController>>,
     /// Installed model manager.
     pub models: Arc<dyn ModelManager>,
     /// Writing assist orchestrator.
@@ -84,8 +98,16 @@ impl AppState {
         let db = Arc::new(Db::open(data_dir.join("handcraft.db")).map_err(CoreError::from)?);
         let settings: Arc<dyn SettingsStore> = Arc::new(SqliteSettingsStore::new(Arc::clone(&db)));
         let cache_store = Arc::new(SqliteCacheStore::new(Arc::clone(&db)));
+        let vault = adapters.vault;
         let cache: Arc<dyn CacheService> =
-            Arc::new(DefaultCacheService::new(cache_store, adapters.vault));
+            Arc::new(DefaultCacheService::new(cache_store, Arc::clone(&vault)));
+        let engine_cfg = Arc::new(EngineConfigStore::new(
+            Arc::clone(&settings),
+            Arc::clone(&vault),
+        ));
+        let prefs = Arc::new(PrefsStore::new(Arc::clone(&settings)));
+        let configure_command = adapters.configure_command;
+        let api_command_hook: CommandHook = Arc::new(move |cmd| configure_command(cmd, true));
 
         let prefer_avx2 = cpu_has_avx2();
         let configure_tokio = adapters.configure_tokio_command;
@@ -101,7 +123,8 @@ impl AppState {
         }
         .with_command_hook(Arc::new(move |cmd| configure_tokio(cmd, true)));
 
-        let engine: Arc<dyn InferenceEngine> = Arc::new(worker_engine);
+        let switch = Arc::new(SwitchableEngine::new(Arc::new(worker_engine)));
+        let engine: Arc<dyn InferenceEngine> = switch.clone();
         let models: Arc<dyn ModelManager> = Arc::new(DefaultModelManager::new(Arc::clone(&db)));
         let catalog = Arc::new(Catalog::load().map_err(CoreError::from)?);
 
@@ -130,6 +153,11 @@ impl AppState {
             settings,
             cache,
             engine,
+            switch,
+            engine_cfg,
+            prefs,
+            api_command_hook,
+            auto: std::sync::OnceLock::new(),
             models,
             assist,
             autostart: adapters.autostart,
@@ -149,13 +177,75 @@ impl AppState {
         }
     }
 
-    /// Updates the active [`ModelConfig`] on both [`AppState`] and [`DefaultAssistService`].
+    /// Records the active local [`ModelConfig`] and points the assist service at the right engine.
     pub fn set_active_model_config(&self, config: Option<ModelConfig>) {
-        self.assist.set_model(config.clone());
         match self.active_model.write() {
             Ok(mut guard) => *guard = config,
             Err(poisoned) => *poisoned.into_inner() = config,
         }
+        self.sync_assist_model();
+    }
+
+    /// Points the assist service at the connected API (with a synthetic model id) or at the
+    /// active local model.
+    pub fn sync_assist_model(&self) {
+        let model = match self.switch.active_api() {
+            Some(_) => self.api_model_config(),
+            None => self.active_model_config(),
+        };
+        self.assist.set_model(model);
+    }
+
+    fn api_model_config(&self) -> Option<ModelConfig> {
+        let api = self.engine_cfg.api_settings().ok().flatten()?;
+        let prompt_format = self
+            .catalog
+            .prompt_formats
+            .get("qwen35_chatml")
+            .or_else(|| self.catalog.prompt_formats.values().next())
+            .cloned()?;
+        Some(ModelConfig {
+            id: format!("api:{}:{}", api.provider.id(), api.model),
+            path: PathBuf::new(),
+            sha256: String::new(),
+            prompt_format,
+            ram_required_mb: 0,
+        })
+    }
+
+    /// What the active engine can do right now.
+    pub fn readiness(&self) -> Readiness {
+        let local = self.active_model_config().map(|c| c.id);
+        self.engine_cfg
+            .readiness(local.as_deref())
+            .unwrap_or(Readiness::NeedsSetup)
+    }
+
+    /// Current preferences (defaults when the store cannot be read).
+    pub fn prefs_now(&self) -> Prefs {
+        self.prefs.load().unwrap_or_default()
+    }
+
+    /// Applies the stored engine choice: connects the API (freeing the local model) or
+    /// returns to the local model.
+    pub async fn apply_engine_choice(&self) -> Readiness {
+        let wants_api = matches!(self.engine_cfg.choice(), Ok(EngineChoice::Api));
+        let api: Option<ApiConfig> = if wants_api {
+            self.engine_cfg.api_config().ok().flatten()
+        } else {
+            None
+        };
+        match api {
+            Some(cfg) => {
+                let cfg = cfg.with_command_hook(Arc::clone(&self.api_command_hook));
+                if let Err(err) = self.switch.connect_api(cfg).await {
+                    tracing::warn!(error = %err, "unloading the local model failed");
+                }
+            }
+            None => self.switch.disconnect_api(),
+        }
+        self.sync_assist_model();
+        self.readiness()
     }
 
     /// Resolves a [`ModelConfig`] for `installed` using [`Self::catalog`].
