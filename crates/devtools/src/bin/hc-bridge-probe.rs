@@ -226,6 +226,7 @@ mod win {
             BridgeError::Timeout(_) => "Timeout",
             BridgeError::Clipboard(_) => "Clipboard",
             BridgeError::Os(_) => "Os",
+            BridgeError::Stale => "Stale",
         }
     }
 
