@@ -142,8 +142,10 @@ export component ModelsPage inherits Rectangle {
         Flickable {
             vertical-stretch: 1;
             VerticalLayout {
+                alignment: start;
                 spacing: Space.s8;
                 for item in root.models : Rectangle {
+                    vertical-stretch: 0;
                     background: Palette.stone-800;
                     border-radius: Palette.r-sm;
                     border-width: 1px;
@@ -173,6 +175,7 @@ export component ModelsPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                         HorizontalLayout {
+                            vertical-stretch: 0;
                             spacing: Space.s8;
                             alignment: end;
                             if item.status-kind == "not-downloaded" : StoneButton {
