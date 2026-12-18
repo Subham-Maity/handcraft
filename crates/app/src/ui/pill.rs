@@ -129,9 +129,25 @@ pub fn size_for(mode: &str, label: &str, action: &str, hover: bool, cloud: bool)
             (36.0, 10.0)
         };
     }
+    if mode == "typing" {
+        return (36.0, 10.0);
+    }
+    if mode == "countdown" {
+        return (22.0, 22.0);
+    }
+    if mode == "autooff" {
+        return (52.0, 18.0);
+    }
+    if mode == "working" {
+        return if hover {
+            (12.0 + 9.0 * CHAR + 22.0 + 16.0, 28.0)
+        } else {
+            (22.0, 22.0)
+        };
+    }
     let mut w = 12.0 + label.chars().count() as f32 * CHAR + 8.0;
-    if mode == "working" || mode == "done" {
-        w += 4.0 * 5.0 + 8.0;
+    if mode == "done" {
+        w += 22.0;
     }
     if cloud {
         w += 14.0;
@@ -216,6 +232,7 @@ pub struct PillUi {
     reduced_motion: bool,
     fullscreen: bool,
     shown_pill: bool,
+    last_countdown: f32,
     working_since: Option<Instant>,
     revert: Timer,
     shrink: Timer,
@@ -286,7 +303,9 @@ pub fn post_typing(typing: bool) {
 }
 
 /// Updates the countdown ring progress (0.0..=1.0).
-pub fn post_countdown(_progress: f32) {}
+pub fn post_countdown(progress: f32) {
+    on_ui(move |p| p.set_countdown(progress));
+}
 
 /// Sends fresh preferences (and the engine kind) to the pill.
 pub fn post_prefs(prefs: Prefs, cloud: bool, needs_setup: bool) {
@@ -346,6 +365,7 @@ pub fn install(
         reduced_motion: shell::prefers_reduced_motion(),
         fullscreen: false,
         shown_pill: false,
+        last_countdown: -1.0,
         working_since: None,
         revert: Timer::default(),
         shrink: Timer::default(),
@@ -440,11 +460,58 @@ impl PillUi {
     }
 
     fn set_typing(&mut self, typing: bool) {
-        if typing && self.view.mode == "suggest" {
-            // Typing again drops the waiting suggestion.
+        if typing {
+            if self.view.mode == "suggest" {
+                self.rt.send(AppCommand::SuggestionVisible(false));
+            }
+            if matches!(self.view.mode, "idle" | "countdown" | "suggest") {
+                self.last_countdown = -1.0;
+                self.revert.stop();
+                self.view = PillView {
+                    mode: "typing",
+                    label: String::new(),
+                    action: "",
+                    dwell: None,
+                };
+                self.pill.set_mode("typing".into());
+                self.pill.set_label("".into());
+                self.pill.set_action_label("".into());
+                self.pill.set_dimmed(false);
+                self.refresh_visibility();
+                let size = size_for("typing", "", "", false, self.cloud);
+                self.resize_to(size, false);
+            }
+        } else if self.view.mode == "typing" {
             self.show_rest();
         }
-        self.pill.set_dimmed(typing && self.view.mode == "idle");
+    }
+
+    fn set_countdown(&mut self, progress: f32) {
+        if !matches!(self.view.mode, "idle" | "typing" | "countdown") {
+            return;
+        }
+        let progress = progress.clamp(0.0, 1.0);
+        if self.view.mode == "countdown" && (progress - self.last_countdown).abs() < 0.04 {
+            return;
+        }
+        self.last_countdown = progress;
+        self.pill.set_progress(progress);
+        if self.view.mode != "countdown" {
+            self.revert.stop();
+            self.view = PillView {
+                mode: "countdown",
+                label: String::new(),
+                action: "",
+                dwell: None,
+            };
+            self.pill.set_mode("countdown".into());
+            self.pill.set_label("".into());
+            self.pill.set_action_label("".into());
+            self.pill.set_dimmed(false);
+            self.refresh_visibility();
+            let size = size_for("countdown", "", "", false, self.cloud);
+            self.resize_to(size, false);
+        }
     }
 
     fn visible_allowed(&self) -> bool {
@@ -690,15 +757,16 @@ impl PillUi {
             AutoStatus::Suggestion { .. } => {
                 self.rt.send(AppCommand::SuggestionVisible(true));
             }
+            AutoStatus::EngineProblem(_) | AutoStatus::ApiProblem { .. } => {
+                self.play(Cue::Error, true);
+            }
             AutoStatus::Idle
             | AutoStatus::LooksGood
             | AutoStatus::SkippedNotEnglish
             | AutoStatus::Checking
             | AutoStatus::WakingUp
             | AutoStatus::NeedsSetup
-            | AutoStatus::CantEdit(_)
-            | AutoStatus::EngineProblem(_)
-            | AutoStatus::ApiProblem { .. } => {}
+            | AutoStatus::CantEdit(_) => {}
         }
         if !matches!(status, AutoStatus::Suggestion { .. }) {
             self.rt.send(AppCommand::SuggestionVisible(false));

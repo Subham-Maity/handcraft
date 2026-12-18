@@ -25,6 +25,8 @@ pub enum Cue {
     Undo,
     /// A single soft note for gentle notices.
     Soft,
+    /// One low soft note for errors.
+    Error,
 }
 
 /// Maps the preference volume (0-100) to a linear amplitude (0.0-0.5).
@@ -90,6 +92,7 @@ pub fn render(cue: Cue, volume_percent: u8) -> Vec<u8> {
             s
         }
         Cue::Soft => note(660.0, 70),
+        Cue::Error => note(220.0, 120),
     };
     let amp = amplitude(volume_percent);
     let pcm: Vec<i16> = samples
