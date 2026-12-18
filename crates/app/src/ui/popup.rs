@@ -863,7 +863,7 @@ pub async fn handle_use_suggestion(
     };
 
     let words = handcraft_core::autofix::changed_words(&original, &replacement).max(1);
-    let process_name = target.process_name.clone();
+    let process_name = format!("pid:{}", target.process_id);
     let bridge = Arc::clone(&state.bridge);
     let replacement_for_bridge = replacement.clone();
     let res =

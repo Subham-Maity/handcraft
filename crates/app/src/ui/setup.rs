@@ -65,11 +65,7 @@ pub async fn handle_load_setup_page(state: Arc<AppState>, main_weak: Weak<MainWi
 }
 
 /// Runs a live `Action::Fix` inside the setup wizard's "Try it" step without UIA.
-pub async fn handle_try_setup_fix(
-    state: Arc<AppState>,
-    main_weak: Weak<MainWindow>,
-    text: String,
-) {
+pub async fn handle_try_setup_fix(state: Arc<AppState>, main_weak: Weak<MainWindow>, text: String) {
     if text.trim().is_empty() {
         return;
     }
@@ -90,40 +86,40 @@ pub async fn handle_try_setup_fix(
         }
     });
 
-    let mut rx = match state.assist.start(AssistRequest {
-        action: Action::Fix,
-        text: UserText::new(text.clone()),
-        instruction: None,
-        skip_count: 0,
-    }) {
-        Ok((_id, rx)) => rx,
-        Err(err) => {
-            show_toast(&main_weak, err.to_string(), ToastKind::Error);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(win) = main_weak.upgrade() {
-                    win.set_setup_try_busy(false);
-                }
-            });
-            return;
-        }
-    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let _req_id = state.assist.start(
+        AssistRequest {
+            action: Action::Fix,
+            text: UserText::new(text.clone()),
+            instruction: None,
+            primary_only: true,
+        },
+        tx,
+    );
 
     let mut fixed = String::new();
     while let Some(ev) = rx.recv().await {
         match ev {
-            AssistEvent::Suggestion {
-                text: s, is_final, ..
-            } => {
+            AssistEvent::QuickFix(Some(s)) if fixed.is_empty() => {
                 fixed = s;
-                if is_final {
+            }
+            AssistEvent::FromCache(items) => {
+                if let Some(first) = items.into_iter().next() {
+                    fixed = first;
                     break;
                 }
             }
-            AssistEvent::Failed { message, .. } => {
+            AssistEvent::SuggestionReady {
+                index: 0, text: s, ..
+            } => {
+                fixed = s;
+                break;
+            }
+            AssistEvent::Error(message) => {
                 show_toast(&main_weak, message, ToastKind::Error);
                 break;
             }
-            AssistEvent::Complete { .. } | AssistEvent::Cancelled => break,
+            AssistEvent::Finished | AssistEvent::NotEnglish => break,
             _ => {}
         }
     }

@@ -132,8 +132,8 @@ export component NeonButton inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        entered => {
-            if root.enabled {
+        changed has-hover => {
+            if self.has-hover && root.enabled {
                 SoundFx.play("hover");
             }
         }

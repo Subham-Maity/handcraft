@@ -327,6 +327,7 @@ mod tests {
             parsed,
             CliAction::Run(CliOptions {
                 start_in_tray: true,
+                after_install: false,
                 data_dir: Some(PathBuf::from("C:\\temp\\hc")),
                 use_model: Some(PathBuf::from("C:\\models\\test.gguf")),
             })

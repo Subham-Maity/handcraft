@@ -393,10 +393,10 @@ mod tests {
                 while let Some(row) = rows.next()? {
                     let name: String = row.get(1)?;
                     if name == "marked" {
-                        return Ok(true);
+                        return Ok::<bool, rusqlite::Error>(true);
                     }
                 }
-                Ok(false)
+                Ok::<bool, rusqlite::Error>(false)
             })
             .expect("check cache_entry.marked");
         assert!(has_marked_col);

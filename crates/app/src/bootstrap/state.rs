@@ -111,8 +111,10 @@ impl AppState {
         let cache: Arc<dyn CacheService> =
             Arc::new(DefaultCacheService::new(cache_store, Arc::clone(&vault)));
         let history_store = Arc::new(SqliteHistoryStore::new(Arc::clone(&db)));
-        let history: Arc<dyn HistoryService> =
-            Arc::new(DefaultHistoryService::new(history_store, Arc::clone(&vault)));
+        let history: Arc<dyn HistoryService> = Arc::new(DefaultHistoryService::new(
+            history_store,
+            Arc::clone(&vault),
+        ));
         let engine_cfg = Arc::new(EngineConfigStore::new(
             Arc::clone(&settings),
             Arc::clone(&vault),

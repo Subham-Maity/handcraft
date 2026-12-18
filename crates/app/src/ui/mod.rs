@@ -19,8 +19,8 @@ use std::time::Instant;
 
 use handcraft_core::inference::EngineStatus;
 use handcraft_core::sound::{Cue, cached_ui_wav};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle, Weak};
 
 use crate::bootstrap::runtime::{AppCommand, BackgroundRuntime};
@@ -430,11 +430,11 @@ pub fn run_gui(
     window.global::<SoundFx>().set_reduced_motion(reduced);
     popup.global::<SoundFx>().set_reduced_motion(reduced);
 
-    let st_sound_main = Arc::clone(state);
+    let st_sound_main = Arc::clone(&state);
     window.global::<SoundFx>().on_play(move |kind| {
         play_ui_sound(&st_sound_main, kind.as_str());
     });
-    let st_sound_popup = Arc::clone(state);
+    let st_sound_popup = Arc::clone(&state);
     popup.global::<SoundFx>().on_play(move |kind| {
         play_ui_sound(&st_sound_popup, kind.as_str());
     });
@@ -467,9 +467,8 @@ pub fn run_gui(
         .flatten()
         .unwrap_or_default();
     let is_update = !stored_done.is_empty() && stored_done != env!("CARGO_PKG_VERSION");
-    let show_setup = after_install
-        || stored_done != env!("CARGO_PKG_VERSION")
-        || !state.readiness().is_ready();
+    let show_setup =
+        after_install || stored_done != env!("CARGO_PKG_VERSION") || !state.readiness().is_ready();
 
     if show_setup {
         window.set_active_tab("setup".into());
@@ -521,7 +520,7 @@ fn play_ui_sound(state: &AppState, kind: &str) {
         _ => return,
     };
     let wav = cached_ui_wav(cue, prefs.sound_volume);
-    handcraft_os::shell::play_wav(&wav);
+    handcraft_os::shell::play_wav(Arc::new(wav));
 }
 
 fn wire_callbacks(

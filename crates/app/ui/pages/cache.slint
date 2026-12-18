@@ -208,7 +208,7 @@ export component CachePage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
 
-                                StoneButton {
+                                NeonButton {
                                     text: "Delete";
                                     kind: "danger";
                                     clicked => {
@@ -227,7 +227,7 @@ export component CachePage inherits Rectangle {
             spacing: Space.s12;
             alignment: space-between;
 
-            StoneButton {
+            NeonButton {
                 text: "Prev";
                 kind: "secondary";
                 enabled: root.has-prev;
@@ -245,7 +245,7 @@ export component CachePage inherits Rectangle {
                 horizontal-alignment: center;
             }
 
-            StoneButton {
+            NeonButton {
                 text: "Next";
                 kind: "secondary";
                 enabled: root.has-next;
@@ -310,7 +310,7 @@ export component CachePage inherits Rectangle {
                     spacing: Space.s8;
                     alignment: end;
 
-                    StoneButton {
+                    NeonButton {
                         text: "Cancel";
                         kind: "secondary";
                         clicked => {
@@ -318,7 +318,7 @@ export component CachePage inherits Rectangle {
                         }
                     }
 
-                    StoneButton {
+                    NeonButton {
                         text: "Confirm";
                         kind: "danger";
                         clicked => {

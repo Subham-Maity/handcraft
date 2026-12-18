@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use handcraft_core::autofix::changed_word_ranges;
-use slint::{Model, ModelRc, VecModel, Weak};
+use slint::{ModelRc, VecModel, Weak};
 
 use crate::bootstrap::state::AppState;
 use crate::ui::toast::{ToastKind, show_toast};
@@ -47,37 +47,6 @@ pub async fn handle_load_history_page(
         rows.truncate(HISTORY_PAGE_SIZE);
     }
 
-    let items: Vec<HistoryEntryItem> = rows
-        .into_iter()
-        .map(|row| {
-            let (orig_ranges, fixed_ranges) = changed_word_ranges(&row.original, &row.fixed);
-            let orig_lines = build_diff_lines(&row.original, &orig_ranges);
-            let fixed_lines = build_diff_lines(&row.fixed, &fixed_ranges);
-            let source_label = if row.source == "auto" {
-                "Auto"
-            } else {
-                "Manual"
-            };
-            HistoryEntryItem {
-                id: i32::try_from(row.id).unwrap_or(0),
-                created_at: format_unix_timestamp(row.created_at).into(),
-                source: source_label.into(),
-                process_name: row.process_name.into(),
-                model_id: row.model_id.into(),
-                original_preview: row.original_preview.into(),
-                fixed_preview: row.fixed_preview.into(),
-                original_full: row.original.into(),
-                fixed_full: row.fixed.into(),
-                orig_lines,
-                fixed_lines,
-                changed_words: i32::try_from(row.changed_words).unwrap_or(0),
-                reverted: row.reverted,
-                marked: row.marked,
-            }
-        })
-        .collect();
-
-    let all_marked = !items.is_empty() && items.iter().all(|i| i.marked);
     let usage_text = format_usage(usage.entry_count, usage.payload_bytes);
     let page_i32 = i32::try_from(page).unwrap_or(0);
     let has_prev = page > 0;
@@ -86,6 +55,36 @@ pub async fn handle_load_history_page(
         let Some(win) = main_weak.upgrade() else {
             return;
         };
+        let items: Vec<HistoryEntryItem> = rows
+            .into_iter()
+            .map(|row| {
+                let (orig_ranges, fixed_ranges) = changed_word_ranges(&row.original, &row.fixed);
+                let orig_lines = build_diff_lines(&row.original, &orig_ranges);
+                let fixed_lines = build_diff_lines(&row.fixed, &fixed_ranges);
+                let source_label = if row.source == "auto" {
+                    "Auto"
+                } else {
+                    "Manual"
+                };
+                HistoryEntryItem {
+                    id: i32::try_from(row.id).unwrap_or(0),
+                    created_at: format_unix_timestamp(row.created_at).into(),
+                    source: source_label.into(),
+                    process_name: row.process_name.into(),
+                    model_id: row.model_id.into(),
+                    original_preview: row.original_preview.into(),
+                    fixed_preview: row.fixed_preview.into(),
+                    original_full: row.original.into(),
+                    fixed_full: row.fixed.into(),
+                    orig_lines,
+                    fixed_lines,
+                    changed_words: i32::try_from(row.changed_words).unwrap_or(0),
+                    reverted: row.reverted,
+                    marked: row.marked,
+                }
+            })
+            .collect();
+        let all_marked = !items.is_empty() && items.iter().all(|i| i.marked);
         win.set_history_usage_text(usage_text.into());
         win.set_history_page(page_i32);
         win.set_history_has_prev(has_prev);
@@ -255,7 +254,6 @@ fn build_diff_lines(
         lines.push(ModelRc::new(VecModel::from(current_line)));
     }
 
-    let _ = Model::row_count(&lines);
     ModelRc::new(VecModel::from(lines))
 }
 

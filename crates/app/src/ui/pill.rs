@@ -77,7 +77,7 @@ pub fn view_for(status: &AutoStatus) -> PillView {
             label,
             action: "Undo",
             secondary_action: "Original",
-            dwell: Some(ms(5000)),
+            dwell: Some(ms(3000)),
         },
         AutoStatus::OriginalRestored => PillView {
             mode: "info",
@@ -184,7 +184,7 @@ pub fn size_for(mode: &str, label: &str, action: &str, hover: bool, cloud: bool)
         // Room for the "Original" chip next to "Undo".
         w += 8.0 * 7.4 + 14.0 + 6.0;
     }
-    (w.clamp(64.0, 420.0), 28.0)
+    (w.clamp(64.0, 360.0), 28.0)
 }
 
 /// Rest-state hover text.
@@ -325,6 +325,7 @@ pub fn post_info(text: String) {
                 mode: "info",
                 label: text,
                 action: "",
+                secondary_action: "",
                 dwell: Some(Duration::from_millis(2600)),
             },
             None,
@@ -356,6 +357,7 @@ pub fn post_auto_off() {
                     mode: "autooff",
                     label: "Auto off".to_string(),
                     action: "",
+                    secondary_action: "",
                     dwell: Some(Duration::from_secs(4)),
                 },
                 None,
@@ -528,6 +530,7 @@ impl PillUi {
                     mode: "typing",
                     label: String::new(),
                     action: "",
+                    secondary_action: "",
                     dwell: None,
                 };
                 self.pill.set_mode("typing".into());
@@ -559,6 +562,7 @@ impl PillUi {
                 mode: "countdown",
                 label: String::new(),
                 action: "",
+                secondary_action: "",
                 dwell: None,
             };
             self.pill.set_mode("countdown".into());

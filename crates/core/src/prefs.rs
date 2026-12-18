@@ -433,7 +433,7 @@ mod tests {
         assert!(!p.rules.api_all_apps);
         assert!(p.sound_enabled);
         assert!(!p.pill_hidden);
-        assert_eq!(p.accent, Accent::LavenderMint);
+        assert_eq!(p.accent, Accent::Cyber);
     }
 
     #[test]

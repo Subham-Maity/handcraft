@@ -193,7 +193,8 @@ impl HistoryService for DefaultHistoryService {
                 &row.process_name,
                 &row.model_id,
             );
-            let Ok(payload) = decrypt_payload(&enc_key, &row.payload, aad.as_bytes()) else {
+            let Ok(payload) = decrypt_payload(row.id, &enc_key, &row.payload, aad.as_bytes())
+            else {
                 tracing::warn!(
                     entry_id = row.id,
                     "history entry could not be decrypted during listing; deleting"
@@ -230,7 +231,7 @@ impl HistoryService for DefaultHistoryService {
             &row.process_name,
             &row.model_id,
         );
-        let Ok(payload) = decrypt_payload(&enc_key, &row.payload, aad.as_bytes()) else {
+        let Ok(payload) = decrypt_payload(row.id, &enc_key, &row.payload, aad.as_bytes()) else {
             self.store.delete(row.id)?;
             return Ok(None);
         };
@@ -280,19 +281,17 @@ fn format_aad(created_at: i64, source: &str, process_name: &str, model_id: &str)
 }
 
 fn decrypt_payload(
+    id: i64,
     enc_key: &[u8; KEY_LEN],
     blob: &[u8],
     aad: &[u8],
 ) -> Result<HistoryPayload, CacheError> {
-    let plaintext = open(enc_key, blob, aad)?;
-    serde_json::from_slice(&plaintext).map_err(|_| CacheError::Decrypt)
+    let plaintext = open(enc_key, blob, aad).map_err(|_| CacheError::Decrypt(id))?;
+    serde_json::from_slice(&plaintext).map_err(|_| CacheError::Decrypt(id))
 }
 
 fn make_preview_60(text: &str) -> String {
-    let collapsed: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = collapsed.chars();
     let prefix: String = chars.by_ref().take(PREVIEW_MAX_CHARS).collect();
     if chars.next().is_some() {

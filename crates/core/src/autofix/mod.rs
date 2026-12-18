@@ -18,4 +18,4 @@ pub use sentence::{
 pub use spell::{
     MAX_UNDERLINE_MISSPELLINGS, Misspelling, find_misspellings, find_misspellings_with_caret,
 };
-pub use trust::{AutoDecision, changed_words, decide};
+pub use trust::{AutoDecision, changed_word_ranges, changed_words, decide};

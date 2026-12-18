@@ -283,7 +283,7 @@ export component HistoryPage inherits Rectangle {
                                     spacing: Space.s4;
                                     alignment: end;
 
-                                    StoneButton {
+                                    NeonButton {
                                         text: "Copy original";
                                         kind: "secondary";
                                         clicked => {
@@ -291,7 +291,7 @@ export component HistoryPage inherits Rectangle {
                                         }
                                     }
 
-                                    StoneButton {
+                                    NeonButton {
                                         text: "Copy fixed";
                                         kind: "secondary";
                                         clicked => {
@@ -299,7 +299,7 @@ export component HistoryPage inherits Rectangle {
                                         }
                                     }
 
-                                    StoneButton {
+                                    NeonButton {
                                         text: "Delete";
                                         kind: "danger";
                                         clicked => {
@@ -393,7 +393,7 @@ export component HistoryPage inherits Rectangle {
             spacing: Space.s12;
             alignment: space-between;
 
-            StoneButton {
+            NeonButton {
                 text: "Prev";
                 kind: "secondary";
                 enabled: root.has-prev;
@@ -411,7 +411,7 @@ export component HistoryPage inherits Rectangle {
                 horizontal-alignment: center;
             }
 
-            StoneButton {
+            NeonButton {
                 text: "Next";
                 kind: "secondary";
                 enabled: root.has-next;
@@ -474,7 +474,7 @@ export component HistoryPage inherits Rectangle {
                     spacing: Space.s8;
                     alignment: end;
 
-                    StoneButton {
+                    NeonButton {
                         text: "Cancel";
                         kind: "secondary";
                         clicked => {
@@ -482,7 +482,7 @@ export component HistoryPage inherits Rectangle {
                         }
                     }
 
-                    StoneButton {
+                    NeonButton {
                         text: "Confirm";
                         kind: "danger";
                         clicked => {

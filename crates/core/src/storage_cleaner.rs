@@ -73,7 +73,8 @@ fn clean_storage_at(db: &Db, opts: CleanOptions, now_secs: i64) -> Result<CleanR
                 [cutoff],
                 |r| r.get(0),
             )?;
-            let changed = conn.execute("DELETE FROM fix_history WHERE created_at < ?1;", [cutoff])?;
+            let changed =
+                conn.execute("DELETE FROM fix_history WHERE created_at < ?1;", [cutoff])?;
             Ok::<_, DbError>((
                 u64::try_from(changed).unwrap_or(0),
                 u64::try_from(bytes).unwrap_or(0),
@@ -261,7 +262,7 @@ mod tests {
     #[test]
     fn cleans_below_80_percent_and_deletes_marked_first() {
         let dir = temp_dir("cleaner-limit");
-        let db = Db::open(&dir.join("handcraft.db")).expect("open db");
+        let db = Db::open(dir.join("handcraft.db")).expect("open db");
         let limit = 1_048_576u64; // 1 MB test limit
 
         // 1.3 MB total: 10 x 100 KB unmarked + 3 x 100 KB marked (even newer timestamps)
@@ -304,7 +305,7 @@ mod tests {
     #[test]
     fn only_marked_mode_never_deletes_unmarked_rows() {
         let dir = temp_dir("cleaner-marked-only");
-        let db = Db::open(&dir.join("handcraft.db")).expect("open db");
+        let db = Db::open(dir.join("handcraft.db")).expect("open db");
         let limit = 1_048_576u64;
 
         for i in 0..12 {

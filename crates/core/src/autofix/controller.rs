@@ -27,7 +27,7 @@ use crate::text::UserText;
 use super::limiter::{Backoff, RateLimiter};
 use super::rules::{AutoStatus, Refusal};
 use super::sentence::{SentenceError, SentenceSpan, diff_middle, slice_utf16, whole_text_span};
-use super::trust::{AutoDecision, changed_word_ranges, decide};
+use super::trust::{AutoDecision, changed_word_ranges, changed_words, decide};
 
 /// Longest time one auto request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
@@ -84,7 +84,6 @@ pub struct AutoDeps {
 
 #[derive(Clone)]
 struct LastEdit {
-    snapshot: FieldSnapshot,
     start_utf16: usize,
     fixed_text: String,
     original_text: String,
@@ -733,7 +732,6 @@ impl AutoFixController {
                     None
                 };
                 self.lock().last_edit = Some(LastEdit {
-                    snapshot: snapshot.clone(),
                     start_utf16: span.start_utf16,
                     fixed_text: replacement.clone(),
                     original_text: span.text.clone(),
@@ -884,7 +882,8 @@ impl AutoFixController {
             .await;
             if matches!(rep_res, Ok(Ok(ReplaceOutcome::Replaced))) {
                 if let (Some(id), Some(history)) = (edit.history_id, self.deps.history.clone()) {
-                    let _ = tokio::task::spawn_blocking(move || history.set_reverted(id, true)).await;
+                    let _ =
+                        tokio::task::spawn_blocking(move || history.set_reverted(id, true)).await;
                 }
                 self.emit(AutoStatus::OriginalRestored, anchor);
                 return true;

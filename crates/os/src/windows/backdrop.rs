@@ -9,7 +9,9 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows_sys::Win32::UI::Controls::MARGINS;
-use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+};
 
 /// DWM system backdrop type: transient acrylic (`DWMSBT_TRANSIENTWINDOW = 3`).
 const DWMSBT_TRANSIENTWINDOW: i32 = 3;

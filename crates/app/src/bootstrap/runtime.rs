@@ -226,6 +226,7 @@ pub enum AppCommand {
     /// Turn auto mode on from the pill's "Auto ○" chip.
     EnableAutoMode,
     /// Look up the recommended model for the setup card.
+    #[allow(dead_code)]
     PrepareSetupCard,
     /// Download the recommended model and make it active.
     DownloadRecommended,
