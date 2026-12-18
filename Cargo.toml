@@ -44,7 +44,6 @@ llama-cpp-2 = { version = "=0.1.161", default-features = false }
 llama-cpp-sys-2 = "=0.1.161"
 
 # OS & UI (for later phases)
-windows = "0.101.0"
 windows-sys = "0.61.2"
 uiautomation = "0.26.0"
 global-hotkey = "0.11.0"
@@ -53,7 +52,6 @@ slint-build = "1.19.1"
 rfd = "0.18.0"
 
 # Testing
-mockall = "0.15.0"
 
 [profile.release]
 lto = "fat"

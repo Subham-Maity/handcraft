@@ -154,6 +154,11 @@ fn bridge_message(err: &BridgeError) -> UserMessage {
             format!("Timed out while {op}. Try again."),
             true,
         ),
+        BridgeError::Stale => UserMessage::new(
+            "Text changed",
+            "The text changed, so it was left alone.",
+            true,
+        ),
         BridgeError::Clipboard(reason) => UserMessage::new(
             "Clipboard error",
             format!("Could not access the clipboard: {reason}"),

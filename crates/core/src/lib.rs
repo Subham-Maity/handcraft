@@ -4,6 +4,7 @@
 
 pub mod action;
 pub mod assist;
+pub mod autofix;
 pub mod autostart;
 pub mod bridge;
 pub mod cache;
@@ -16,6 +17,7 @@ pub mod fastpath;
 pub mod hardware;
 pub mod inference;
 pub mod models;
+pub mod prefs;
 pub mod prompt;
 pub mod secret_vault;
 pub mod settings;

@@ -38,6 +38,10 @@ pub enum BridgeError {
     #[error("Timed out while {0}.")]
     Timeout(&'static str),
 
+    /// The field changed since it was read, so nothing was edited.
+    #[error("The text changed, so it was left alone.")]
+    Stale,
+
     /// Clipboard read, write, or restore failed.
     #[error("Clipboard error: {0}")]
     Clipboard(String),

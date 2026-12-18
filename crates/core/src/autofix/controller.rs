@@ -1,0 +1,888 @@
+//! Auto mode: after a typing pause, fix the current sentence on the active engine.
+//!
+//! The controller never sees keystrokes. It is told when input is happening
+//! ([`AutoFixController::on_activity`]) and when it stopped ([`AutoFixController::on_pause`]).
+//! Newer typing always wins: results that arrive after more typing are discarded.
+
+use std::collections::VecDeque;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc;
+
+use crate::action::{Action, AssistRequest};
+use crate::assist::{AssistEvent, AssistRequestId, AssistService};
+use crate::bridge::{BridgeError, FieldSnapshot, ReplaceOutcome, ScreenRect, TextBridge};
+use crate::engine_config::Readiness;
+use crate::inference::ApiFailure;
+use crate::prefs::Prefs;
+use crate::text::UserText;
+
+use super::limiter::{Backoff, RateLimiter};
+use super::rules::{AutoStatus, Refusal};
+use super::sentence::{SentenceSpan, current_sentence};
+use super::trust::{AutoDecision, decide};
+
+/// Longest time one auto request may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// How many recently handled sentences are remembered (so a fix is never redone).
+const SEEN_CAPACITY: usize = 32;
+
+/// Receives status changes (and where they happened on screen).
+pub type StatusSink = Arc<dyn Fn(AutoStatus, Option<ScreenRect>) + Send + Sync>;
+
+/// Everything the controller needs from the rest of the app.
+#[derive(Clone)]
+pub struct AutoDeps {
+    /// Reads and edits the focused text field.
+    pub bridge: Arc<dyn TextBridge>,
+    /// Runs Fix on the active engine.
+    pub assist: Arc<dyn AssistService>,
+    /// Whether an engine is usable right now.
+    pub readiness: Arc<dyn Fn() -> Readiness + Send + Sync>,
+    /// Current preferences.
+    pub prefs: Arc<dyn Fn() -> Prefs + Send + Sync>,
+    /// Whether the local model is already in memory.
+    pub engine_loaded: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Starts loading the local model in the background.
+    pub warm: Arc<dyn Fn() + Send + Sync>,
+    /// Where status changes go.
+    pub status: StatusSink,
+}
+
+struct Pending {
+    snapshot: FieldSnapshot,
+    span: SentenceSpan,
+    replacement: String,
+}
+
+#[derive(Default)]
+struct Inner {
+    limiter: RateLimiter,
+    backoff: Backoff,
+    seen: VecDeque<u64>,
+    active_request: Option<AssistRequestId>,
+    pending: Option<Pending>,
+    nudged_setup: bool,
+}
+
+/// Runs auto mode.
+pub struct AutoFixController {
+    deps: AutoDeps,
+    generation: AtomicU64,
+    inner: Mutex<Inner>,
+}
+
+fn hash_text(text: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
+
+/// Maps an assist error message to an API failure kind, if it is one.
+fn api_failure_from_message(msg: &str) -> Option<ApiFailure> {
+    [
+        ApiFailure::Offline,
+        ApiFailure::Timeout,
+        ApiFailure::RateLimited,
+        ApiFailure::KeyRejected,
+        ApiFailure::Server,
+        ApiFailure::InsecureUrl,
+        ApiFailure::Other,
+    ]
+    .into_iter()
+    .find(|f| f.to_string() == msg)
+}
+
+impl AutoFixController {
+    /// Creates a controller.
+    pub fn new(deps: AutoDeps) -> Arc<Self> {
+        Arc::new(Self {
+            deps,
+            generation: AtomicU64::new(0),
+            inner: Mutex::new(Inner::default()),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        match self.inner.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    fn emit(&self, status: AutoStatus, anchor: Option<ScreenRect>) {
+        (self.deps.status)(status, anchor);
+    }
+
+    fn remember(&self, text: &str) {
+        let mut inner = self.lock();
+        let h = hash_text(text);
+        if !inner.seen.contains(&h) {
+            if inner.seen.len() >= SEEN_CAPACITY {
+                inner.seen.pop_front();
+            }
+            inner.seen.push_back(h);
+        }
+    }
+
+    fn was_seen(&self, text: &str) -> bool {
+        self.lock().seen.contains(&hash_text(text))
+    }
+
+    /// Forget API failures after the connection settings change.
+    pub fn reset_backoff(&self) {
+        self.lock().backoff.reset();
+        self.lock().nudged_setup = false;
+    }
+
+    /// Called whenever the person is typing. Cancels work in flight (latest wins).
+    pub fn on_activity(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        let active = {
+            let mut inner = self.lock();
+            inner.backoff.on_user_activity();
+            inner.pending = None;
+            inner.active_request.take()
+        };
+        if let Some(id) = active {
+            self.deps.assist.cancel(id);
+        }
+    }
+
+    fn superseded(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::Acquire) != generation
+    }
+
+    /// Whether a suggestion is waiting to be accepted.
+    pub fn has_pending_suggestion(&self) -> bool {
+        self.lock().pending.is_some()
+    }
+
+    /// Checks the current sentence once the person has paused.
+    pub async fn on_pause(self: &Arc<Self>) {
+        let generation = self.generation.load(Ordering::Acquire);
+        let prefs = (self.deps.prefs)();
+        if !prefs.auto_enabled {
+            return;
+        }
+
+        // 1. Read the field silently. Password fields, terminals and no focus stay silent.
+        let bridge = Arc::clone(&self.deps.bridge);
+        let snapshot = match tokio::task::spawn_blocking(move || bridge.snapshot_field()).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(BridgeError::ElevatedTarget)) => {
+                self.emit(AutoStatus::CantEdit("admin app"), None);
+                return;
+            }
+            _ => return,
+        };
+        if snapshot.read_only || self.superseded(generation) {
+            return;
+        }
+
+        // 2. Per-app rules and the API opt-in.
+        let readiness = (self.deps.readiness)();
+        let cloud = readiness.is_cloud();
+        match prefs.rules.check(&snapshot.process_name, cloud) {
+            Ok(()) => {}
+            Err(Refusal::Unsupported | Refusal::Paused | Refusal::ApiNotAllowed) => return,
+        }
+        if cloud && !prefs.api_auto_opt_in {
+            return;
+        }
+
+        // 3. Find the sentence just written.
+        let Ok(span) = current_sentence(snapshot.paragraph.expose(), snapshot.caret_utf16) else {
+            return;
+        };
+        if self.was_seen(&span.text) {
+            return;
+        }
+        let anchor = snapshot.anchor;
+
+        // 4. Honest first run: no engine means no checking and no "looks good".
+        if !readiness.is_ready() {
+            let first = {
+                let mut inner = self.lock();
+                !std::mem::replace(&mut inner.nudged_setup, true)
+            };
+            if first {
+                self.emit(AutoStatus::NeedsSetup, anchor);
+            }
+            return;
+        }
+
+        // 5. Back-off and rate limits.
+        if !self.lock().backoff.allows(Instant::now()) {
+            return;
+        }
+        loop {
+            let wait = self.lock().limiter.try_acquire(Instant::now());
+            match wait {
+                Ok(()) => break,
+                Err(wait) => {
+                    tokio::time::sleep(wait).await;
+                    if self.superseded(generation) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 6. Warm the local model and show that we are working.
+        let local = !cloud;
+        let loaded = (self.deps.engine_loaded)();
+        if local && !loaded {
+            (self.deps.warm)();
+            self.emit(AutoStatus::WakingUp, anchor);
+        } else {
+            self.emit(AutoStatus::Checking, anchor);
+        }
+
+        // 7. Ask the engine for the single primary fix.
+        let Ok(request) = AssistRequest::new(Action::Fix, UserText::new(span.text.clone()), None)
+        else {
+            self.emit(AutoStatus::Idle, anchor);
+            return;
+        };
+        let request = request.primary_only();
+        let (tx, mut rx) = mpsc::channel::<AssistEvent>(16);
+        let id = self.deps.assist.start(request, tx);
+        self.lock().active_request = Some(id);
+
+        let mut result: Option<String> = None;
+        let mut not_english = false;
+        let mut failure: Option<String> = None;
+        let collect = async {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    AssistEvent::NotEnglish => not_english = true,
+                    AssistEvent::SuggestionReady { index: 0, text, .. } => result = Some(text),
+                    AssistEvent::FromCache(v) => {
+                        if let Some(first) = v.into_iter().next() {
+                            result = Some(first);
+                        }
+                    }
+                    AssistEvent::Error(msg) => failure = Some(msg),
+                    AssistEvent::Finished => break,
+                    _ => {}
+                }
+            }
+        };
+        if tokio::time::timeout(REQUEST_TIMEOUT, collect)
+            .await
+            .is_err()
+        {
+            self.deps.assist.cancel(id);
+            failure = Some(ApiFailure::Timeout.to_string());
+        }
+        {
+            let mut inner = self.lock();
+            if inner.active_request == Some(id) {
+                inner.active_request = None;
+            }
+        }
+
+        // 8. Latest wins: more typing means this result is stale.
+        if self.superseded(generation) {
+            self.emit(AutoStatus::Idle, anchor);
+            return;
+        }
+
+        if not_english {
+            self.remember(&span.text);
+            self.emit(AutoStatus::SkippedNotEnglish, anchor);
+            return;
+        }
+        if let Some(msg) = failure {
+            let kind = api_failure_from_message(&msg);
+            if let Some(kind) = kind {
+                self.lock().backoff.on_failure(Instant::now(), kind);
+                self.emit(AutoStatus::from(kind), anchor);
+            } else {
+                // A local problem (for example low memory). Say so, but quietly.
+                self.emit(AutoStatus::EngineProblem("Couldn't check"), anchor);
+            }
+            return;
+        }
+        self.lock().backoff.on_success();
+
+        let Some(fixed) = result else {
+            // The engine's answer failed validation. Say nothing rather than claim a result.
+            self.remember(&span.text);
+            self.emit(AutoStatus::Idle, anchor);
+            return;
+        };
+        self.remember(&span.text);
+
+        match decide(&span.text, &fixed) {
+            AutoDecision::LooksGood => self.emit(AutoStatus::LooksGood, anchor),
+            AutoDecision::Apply { changed_words } => {
+                self.apply(
+                    snapshot,
+                    span,
+                    fixed.trim().to_string(),
+                    changed_words,
+                    generation,
+                )
+                .await;
+            }
+            AutoDecision::Suggest { changed_words } => {
+                self.lock().pending = Some(Pending {
+                    snapshot,
+                    span,
+                    replacement: fixed.trim().to_string(),
+                });
+                self.emit(
+                    AutoStatus::Suggestion {
+                        words: changed_words,
+                    },
+                    anchor,
+                );
+            }
+        }
+    }
+
+    async fn apply(
+        self: &Arc<Self>,
+        snapshot: FieldSnapshot,
+        span: SentenceSpan,
+        replacement: String,
+        words: usize,
+        generation: u64,
+    ) {
+        let anchor = snapshot.anchor;
+        // Confirm the field still holds what we captured before touching it.
+        let bridge = Arc::clone(&self.deps.bridge);
+        let fresh = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await;
+        let still_same = matches!(&fresh, Ok(Ok(f)) if f.paragraph == snapshot.paragraph);
+        if !still_same || self.superseded(generation) {
+            self.emit(AutoStatus::Idle, anchor);
+            return;
+        }
+
+        if !snapshot.can_replace_range {
+            self.lock().pending = Some(Pending {
+                snapshot,
+                span,
+                replacement,
+            });
+            self.emit(AutoStatus::Suggestion { words }, anchor);
+            return;
+        }
+
+        self.remember(&replacement);
+        match self.replace(&snapshot, &span, &replacement).await {
+            Ok(ReplaceOutcome::Replaced) => self.emit(AutoStatus::Fixed { words }, anchor),
+            Ok(ReplaceOutcome::CopiedToClipboard { .. })
+            | Err(BridgeError::UnsupportedTarget(_)) => {
+                self.lock().pending = Some(Pending {
+                    snapshot,
+                    span,
+                    replacement,
+                });
+                self.emit(AutoStatus::Suggestion { words }, anchor);
+            }
+            Err(BridgeError::Stale) => self.emit(AutoStatus::Idle, anchor),
+            Err(_) => self.emit(AutoStatus::CantEdit("this app"), anchor),
+        }
+    }
+
+    async fn replace(
+        &self,
+        snapshot: &FieldSnapshot,
+        span: &SentenceSpan,
+        replacement: &str,
+    ) -> Result<ReplaceOutcome, BridgeError> {
+        let bridge = Arc::clone(&self.deps.bridge);
+        let snapshot = snapshot.clone();
+        let (start, end) = (span.start_utf16, span.end_utf16);
+        let expected = span.text.clone();
+        let replacement = replacement.to_string();
+        tokio::task::spawn_blocking(move || {
+            bridge.replace_range(&snapshot, start, end, &expected, &replacement)
+        })
+        .await
+        .unwrap_or_else(|_| Err(BridgeError::Os("replace task failed".to_string())))
+    }
+
+    /// Applies the waiting suggestion (the person pressed Tab or clicked it).
+    pub async fn accept_suggestion(self: &Arc<Self>) -> bool {
+        let Some(p) = self.lock().pending.take() else {
+            return false;
+        };
+        let anchor = p.snapshot.anchor;
+        let bridge = Arc::clone(&self.deps.bridge);
+        let fresh = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await;
+        let same = matches!(&fresh, Ok(Ok(f)) if f.paragraph == p.snapshot.paragraph);
+        if !same {
+            self.emit(AutoStatus::Idle, anchor);
+            return false;
+        }
+        self.remember(&p.replacement);
+        let words = super::trust::changed_words(&p.span.text, &p.replacement).max(1);
+        match self.replace(&p.snapshot, &p.span, &p.replacement).await {
+            Ok(ReplaceOutcome::Replaced) => {
+                self.emit(AutoStatus::Fixed { words }, anchor);
+                true
+            }
+            _ => {
+                self.emit(AutoStatus::CantEdit("this app"), anchor);
+                false
+            }
+        }
+    }
+
+    /// Drops a waiting suggestion.
+    pub fn dismiss_suggestion(&self) {
+        let had = self.lock().pending.take().is_some();
+        if had {
+            self.emit(AutoStatus::Idle, None);
+        }
+    }
+
+    /// Undoes the last edit with the app's own undo (Ctrl+Z).
+    pub async fn undo_last(self: &Arc<Self>) -> bool {
+        let bridge = Arc::clone(&self.deps.bridge);
+        let res = tokio::task::spawn_blocking(move || bridge.undo_last_edit()).await;
+        let ok = matches!(res, Ok(Ok(())));
+        self.emit(AutoStatus::Idle, None);
+        ok
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+    use crate::autofix::rules::AppRules;
+    use crate::bridge::CaptureTarget;
+
+    struct StubBridge {
+        paragraph: Mutex<String>,
+        process: String,
+        error: Option<BridgeError>,
+        replaced: Mutex<Vec<(String, String)>>,
+        snapshots: AtomicUsize,
+        change_after_first: bool,
+    }
+
+    impl StubBridge {
+        fn new(paragraph: &str) -> Arc<Self> {
+            Arc::new(Self {
+                paragraph: Mutex::new(paragraph.to_string()),
+                process: "notepad.exe".to_string(),
+                error: None,
+                replaced: Mutex::new(Vec::new()),
+                snapshots: AtomicUsize::new(0),
+                change_after_first: false,
+            })
+        }
+    }
+
+    impl TextBridge for StubBridge {
+        fn capture(&self) -> Result<crate::bridge::CapturedText, BridgeError> {
+            Err(BridgeError::NoFocusedText)
+        }
+        fn replace(
+            &self,
+            _t: &crate::bridge::CaptureTarget,
+            _r: &str,
+        ) -> Result<ReplaceOutcome, BridgeError> {
+            Ok(ReplaceOutcome::Replaced)
+        }
+        fn copy_to_clipboard(&self, _t: &str) -> Result<(), BridgeError> {
+            Ok(())
+        }
+        fn snapshot_field(&self) -> Result<FieldSnapshot, BridgeError> {
+            if let Some(e) = &self.error {
+                return Err(e.clone());
+            }
+            let n = self.snapshots.fetch_add(1, Ordering::SeqCst);
+            let mut text = self.paragraph.lock().expect("lock").clone();
+            if self.change_after_first && n >= 1 {
+                text.push_str("more");
+            }
+            let caret = text.encode_utf16().count();
+            Ok(FieldSnapshot {
+                target: CaptureTarget {
+                    window_id: 1,
+                    process_id: 1,
+                    element_runtime_id: None,
+                    selected_all: false,
+                },
+                process_name: self.process.clone(),
+                paragraph: UserText::new(text),
+                caret_utf16: caret,
+                anchor: None,
+                read_only: false,
+                can_replace_range: true,
+            })
+        }
+        fn replace_range(
+            &self,
+            _s: &FieldSnapshot,
+            _a: usize,
+            _b: usize,
+            expected: &str,
+            replacement: &str,
+        ) -> Result<ReplaceOutcome, BridgeError> {
+            self.replaced
+                .lock()
+                .expect("lock")
+                .push((expected.to_string(), replacement.to_string()));
+            Ok(ReplaceOutcome::Replaced)
+        }
+    }
+
+    enum Script {
+        Ready(&'static str),
+        NotEnglish,
+        Fail(ApiFailure),
+    }
+
+    struct StubAssist {
+        script: Script,
+        calls: AtomicUsize,
+        primary_only_seen: Mutex<Vec<bool>>,
+        delay: Duration,
+    }
+
+    impl StubAssist {
+        fn new(script: Script) -> Arc<Self> {
+            Arc::new(Self {
+                script,
+                calls: AtomicUsize::new(0),
+                primary_only_seen: Mutex::new(Vec::new()),
+                delay: Duration::ZERO,
+            })
+        }
+    }
+
+    impl AssistService for StubAssist {
+        fn start(
+            &self,
+            request: AssistRequest,
+            events: mpsc::Sender<AssistEvent>,
+        ) -> AssistRequestId {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) as u64;
+            self.primary_only_seen
+                .lock()
+                .expect("lock")
+                .push(request.primary_only);
+            let evs: Vec<AssistEvent> = match &self.script {
+                Script::Ready(t) => vec![AssistEvent::SuggestionReady {
+                    index: 0,
+                    text: (*t).to_string(),
+                    truncated: false,
+                }],
+                Script::NotEnglish => vec![AssistEvent::NotEnglish],
+                Script::Fail(f) => vec![AssistEvent::Error(f.to_string())],
+            };
+            let delay = self.delay;
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                for e in evs {
+                    let _ = events.send(e).await;
+                }
+                let _ = events.send(AssistEvent::Finished).await;
+            });
+            AssistRequestId::new(n)
+        }
+        fn more(
+            &self,
+            _r: AssistRequest,
+            _c: usize,
+            _e: mpsc::Sender<AssistEvent>,
+        ) -> AssistRequestId {
+            AssistRequestId::new(0)
+        }
+        fn cancel(&self, _id: AssistRequestId) {}
+    }
+
+    struct Rig {
+        controller: Arc<AutoFixController>,
+        statuses: Arc<Mutex<Vec<AutoStatus>>>,
+        bridge: Arc<StubBridge>,
+        assist: Arc<StubAssist>,
+    }
+
+    fn rig(
+        bridge: Arc<StubBridge>,
+        assist: Arc<StubAssist>,
+        readiness: Readiness,
+        prefs: Prefs,
+    ) -> Rig {
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let sink_statuses = Arc::clone(&statuses);
+        let deps = AutoDeps {
+            bridge: bridge.clone(),
+            assist: assist.clone(),
+            readiness: Arc::new(move || readiness.clone()),
+            prefs: Arc::new(move || prefs.clone()),
+            engine_loaded: Arc::new(|| true),
+            warm: Arc::new(|| {}),
+            status: Arc::new(move |s, _| sink_statuses.lock().expect("lock").push(s)),
+        };
+        Rig {
+            controller: AutoFixController::new(deps),
+            statuses,
+            bridge,
+            assist,
+        }
+    }
+
+    fn local() -> Readiness {
+        Readiness::Local {
+            model_id: "m".into(),
+        }
+    }
+
+    const TYPO: &str = "i recieved your mesage yesterday. ";
+
+    #[tokio::test]
+    async fn fixes_a_sentence_in_place_with_a_single_primary_request() {
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Ready("I received your message yesterday.")),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(
+            r.bridge.replaced.lock().expect("l").as_slice(),
+            [(
+                "i recieved your mesage yesterday.".to_string(),
+                "I received your message yesterday.".to_string()
+            )]
+        );
+        assert_eq!(
+            r.statuses.lock().expect("l").last(),
+            Some(&AutoStatus::Fixed { words: 3 })
+        );
+        assert_eq!(
+            r.assist.primary_only_seen.lock().expect("l").as_slice(),
+            [true]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_engine_it_asks_for_setup_and_never_checks() {
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Ready("x")),
+            Readiness::NeedsSetup,
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 0);
+        let s = r.statuses.lock().expect("l").clone();
+        assert_eq!(s, [AutoStatus::NeedsSetup]);
+        assert!(!s.contains(&AutoStatus::LooksGood));
+        // A second pause does not nag again.
+        r.controller.on_pause().await;
+        assert_eq!(r.statuses.lock().expect("l").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn non_english_text_is_left_alone() {
+        let r = rig(
+            StubBridge::new("mujhe yeh kaam kal tak karna hai. "),
+            StubAssist::new(Script::NotEnglish),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert!(r.bridge.replaced.lock().expect("l").is_empty());
+        assert_eq!(
+            r.statuses.lock().expect("l").last(),
+            Some(&AutoStatus::SkippedNotEnglish)
+        );
+    }
+
+    #[tokio::test]
+    async fn api_engine_needs_the_opt_in_and_an_allowed_app() {
+        let api = Readiness::Api { provider: "OpenAI" };
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Ready("I received your message yesterday.")),
+            api.clone(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(
+            r.assist.calls.load(Ordering::SeqCst),
+            0,
+            "no opt-in, no request"
+        );
+
+        let mut prefs = Prefs {
+            api_auto_opt_in: true,
+            ..Prefs::default()
+        };
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Ready("I received your message yesterday.")),
+            api.clone(),
+            prefs.clone(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 0, "app not allowed");
+
+        prefs.rules = AppRules {
+            api_allowed: vec!["notepad.exe".into()],
+            ..AppRules::default()
+        };
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Ready("I received your message yesterday.")),
+            api,
+            prefs,
+        );
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn typing_during_the_request_discards_the_result() {
+        let assist = Arc::new(StubAssist {
+            script: Script::Ready("I received your message yesterday."),
+            calls: AtomicUsize::new(0),
+            primary_only_seen: Mutex::new(Vec::new()),
+            delay: Duration::from_millis(150),
+        });
+        let r = rig(StubBridge::new(TYPO), assist, local(), Prefs::default());
+        let c = Arc::clone(&r.controller);
+        let task = tokio::spawn(async move { c.on_pause().await });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        r.controller.on_activity();
+        task.await.expect("join");
+        assert!(r.bridge.replaced.lock().expect("l").is_empty());
+        assert_eq!(
+            r.statuses.lock().expect("l").last(),
+            Some(&AutoStatus::Idle)
+        );
+    }
+
+    #[tokio::test]
+    async fn field_changed_before_applying_means_no_edit() {
+        let mut b = StubBridge::new(TYPO);
+        Arc::get_mut(&mut b).expect("unique").change_after_first = true;
+        let r = rig(
+            b,
+            StubAssist::new(Script::Ready("I received your message yesterday.")),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert!(r.bridge.replaced.lock().expect("l").is_empty());
+    }
+
+    #[tokio::test]
+    async fn big_rewrites_become_suggestions_not_edits() {
+        let r = rig(
+            StubBridge::new("write email to manager asking for 2 days leave next week. "),
+            StubAssist::new(Script::Ready(
+                "Dear Manager, I would like to request two days of leave starting next week. Thank you.",
+            )),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert!(r.bridge.replaced.lock().expect("l").is_empty());
+        assert!(matches!(
+            r.statuses.lock().expect("l").last(),
+            Some(AutoStatus::Suggestion { .. })
+        ));
+        assert!(r.controller.has_pending_suggestion());
+        assert!(r.controller.accept_suggestion().await);
+        assert_eq!(r.bridge.replaced.lock().expect("l").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn api_failures_show_a_clear_state_and_back_off() {
+        let mut prefs = Prefs {
+            api_auto_opt_in: true,
+            ..Prefs::default()
+        };
+        prefs.rules.api_all_apps = true;
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Fail(ApiFailure::RateLimited)),
+            Readiness::Api { provider: "OpenAI" },
+            prefs,
+        );
+        r.controller.on_pause().await;
+        assert_eq!(
+            r.statuses.lock().expect("l").last(),
+            Some(&AutoStatus::EngineProblem("Rate limited · pausing"))
+        );
+        // Immediately retrying is blocked by the back-off: no second request.
+        let bridge2 = &r.bridge;
+        *bridge2.paragraph.lock().expect("l") = "another sentense here. ".to_string();
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn password_fields_and_terminals_stay_silent() {
+        let mut b = StubBridge::new(TYPO);
+        Arc::get_mut(&mut b).expect("unique").error = Some(BridgeError::PasswordField);
+        let r = rig(
+            b,
+            StubAssist::new(Script::Ready("x")),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 0);
+        assert!(r.statuses.lock().expect("l").is_empty());
+
+        let mut b = StubBridge::new(TYPO);
+        Arc::get_mut(&mut b).expect("unique").process = "WindowsTerminal.exe".to_string();
+        let r = rig(
+            b,
+            StubAssist::new(Script::Ready("x")),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn the_same_sentence_is_not_processed_twice() {
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::Ready("I received your message yesterday.")),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        r.controller.on_pause().await;
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn api_failure_messages_map_back_to_kinds() {
+        for f in [
+            ApiFailure::Offline,
+            ApiFailure::Timeout,
+            ApiFailure::RateLimited,
+            ApiFailure::KeyRejected,
+            ApiFailure::Server,
+        ] {
+            assert_eq!(api_failure_from_message(&f.to_string()), Some(f));
+        }
+        assert_eq!(
+            api_failure_from_message("No model is selected or loaded."),
+            None
+        );
+    }
+}

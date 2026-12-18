@@ -83,6 +83,25 @@ pub enum ReplaceOutcome {
     },
 }
 
+/// What the focused text control holds around the caret, read silently (no clipboard, no keys).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldSnapshot {
+    /// The control the snapshot came from.
+    pub target: CaptureTarget,
+    /// Lower-case executable name of the owning process (for example `notepad.exe`).
+    pub process_name: String,
+    /// The paragraph containing the caret.
+    pub paragraph: UserText,
+    /// Caret offset inside `paragraph`, counted in UTF-16 code units.
+    pub caret_utf16: usize,
+    /// Caret (or control) rectangle in physical pixels, for placing the overlay.
+    pub anchor: Option<ScreenRect>,
+    /// Whether the control is read-only.
+    pub read_only: bool,
+    /// Whether the control can select a sub-range, so a silent in-place replace is possible.
+    pub can_replace_range: bool,
+}
+
 /// Blocking interface for reading and replacing text in the active application.
 ///
 /// Implementations are `Send + Sync` (for example by owning a dedicated COM/OS thread)
@@ -100,4 +119,37 @@ pub trait TextBridge: Send + Sync {
 
     /// Copies text to the clipboard (fallback when replace is impossible).
     fn copy_to_clipboard(&self, text: &str) -> Result<(), BridgeError>;
+
+    /// Reads the paragraph around the caret without touching the clipboard or sending keys.
+    ///
+    /// Used by auto mode. Platforms without support return [`BridgeError::UnsupportedTarget`].
+    fn snapshot_field(&self) -> Result<FieldSnapshot, BridgeError> {
+        Err(BridgeError::UnsupportedTarget("auto mode".to_string()))
+    }
+
+    /// Replaces `expected` (found at `start_utf16..end_utf16` of the snapshot paragraph) with
+    /// `replacement`. Fails with [`BridgeError::Stale`] if the field no longer matches.
+    ///
+    /// The edit is a paste, so the application's own undo (Ctrl+Z) restores it.
+    fn replace_range(
+        &self,
+        snapshot: &FieldSnapshot,
+        start_utf16: usize,
+        end_utf16: usize,
+        expected: &str,
+        replacement: &str,
+    ) -> Result<ReplaceOutcome, BridgeError> {
+        let _ = (snapshot, start_utf16, end_utf16, expected, replacement);
+        Err(BridgeError::UnsupportedTarget("auto mode".to_string()))
+    }
+
+    /// Presses the application's own undo (Ctrl+Z / Cmd+Z) in the focused control.
+    fn undo_last_edit(&self) -> Result<(), BridgeError> {
+        Err(BridgeError::UnsupportedTarget("undo".to_string()))
+    }
+
+    /// Milliseconds since the user's last keyboard or mouse input, if the platform can tell.
+    fn idle_millis(&self) -> Option<u64> {
+        None
+    }
 }

@@ -1,0 +1,263 @@
+//! Small user preferences (auto mode, sound, pill, accent), stored in the settings table.
+
+use std::sync::Arc;
+
+use crate::autofix::AppRules;
+use crate::settings::{SettingsError, SettingsStore};
+
+const K_AUTO: &str = "auto.enabled";
+const K_API_OPT_IN: &str = "auto.api_opt_in";
+const K_API_ALL: &str = "auto.api_all_apps";
+const K_API_ALLOWED: &str = "auto.api_allowed";
+const K_BLOCKED: &str = "auto.blocked";
+const K_SOUND: &str = "sound.enabled";
+const K_VOLUME: &str = "sound.volume";
+const K_PILL_HIDDEN: &str = "pill.hidden";
+const K_ACCENT: &str = "pill.accent";
+const K_GLASS: &str = "pill.glass";
+const K_POS_PREFIX: &str = "pill.pos.";
+
+/// Default sound volume on a 0-100 scale.
+pub const DEFAULT_VOLUME: u8 = 50;
+
+/// Accent colour preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Accent {
+    /// Lavender to mint (default).
+    #[default]
+    LavenderMint,
+    /// Peach to lavender.
+    Dusk,
+    /// Mint to sky.
+    Sage,
+}
+
+impl Accent {
+    /// Every preset in the order shown in settings.
+    pub const ALL: [Accent; 3] = [Self::LavenderMint, Self::Dusk, Self::Sage];
+
+    /// Stable id.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::LavenderMint => "lavender-mint",
+            Self::Dusk => "dusk",
+            Self::Sage => "sage",
+        }
+    }
+
+    /// Parses a stable id, defaulting to the first preset.
+    pub fn parse(value: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|a| Some(a.id()) == value)
+            .unwrap_or_default()
+    }
+
+    /// Display name.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::LavenderMint => "Lavender mint",
+            Self::Dusk => "Dusk",
+            Self::Sage => "Sage",
+        }
+    }
+
+    /// Gradient start and end as `0xRRGGBB`.
+    pub fn stops(self) -> (u32, u32) {
+        match self {
+            Self::LavenderMint => (0xB9A7FF, 0x8FF0D0),
+            Self::Dusk => (0xFFC7A8, 0xB9A7FF),
+            Self::Sage => (0x8FF0D0, 0x8CC8FF),
+        }
+    }
+}
+
+/// All preferences with defaults applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prefs {
+    /// Auto mode on or off.
+    pub auto_enabled: bool,
+    /// The person agreed that auto mode may send sentences to their API provider.
+    pub api_auto_opt_in: bool,
+    /// Per-app rules.
+    pub rules: AppRules,
+    /// Play sounds.
+    pub sound_enabled: bool,
+    /// Volume 0-100.
+    pub sound_volume: u8,
+    /// Hide the pill completely.
+    pub pill_hidden: bool,
+    /// Accent preset.
+    pub accent: Accent,
+    /// Use the glass material when the OS supports it.
+    pub glass: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            auto_enabled: true,
+            api_auto_opt_in: false,
+            rules: AppRules::default(),
+            sound_enabled: true,
+            sound_volume: DEFAULT_VOLUME,
+            pill_hidden: false,
+            accent: Accent::default(),
+            glass: true,
+        }
+    }
+}
+
+/// Reads and writes [`Prefs`].
+pub struct PrefsStore {
+    settings: Arc<dyn SettingsStore>,
+}
+
+fn parse_bool(value: Option<String>, default: bool) -> bool {
+    match value.as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => default,
+    }
+}
+
+fn bool_str(v: bool) -> &'static str {
+    if v { "1" } else { "0" }
+}
+
+impl PrefsStore {
+    /// Creates the store.
+    pub fn new(settings: Arc<dyn SettingsStore>) -> Self {
+        Self { settings }
+    }
+
+    /// Loads preferences, falling back to defaults for anything missing.
+    pub fn load(&self) -> Result<Prefs, SettingsError> {
+        let d = Prefs::default();
+        Ok(Prefs {
+            auto_enabled: parse_bool(self.settings.get(K_AUTO)?, d.auto_enabled),
+            api_auto_opt_in: parse_bool(self.settings.get(K_API_OPT_IN)?, d.api_auto_opt_in),
+            rules: AppRules {
+                blocked: AppRules::parse_list(&self.settings.get(K_BLOCKED)?.unwrap_or_default()),
+                api_allowed: AppRules::parse_list(
+                    &self.settings.get(K_API_ALLOWED)?.unwrap_or_default(),
+                ),
+                api_all_apps: parse_bool(self.settings.get(K_API_ALL)?, false),
+            },
+            sound_enabled: parse_bool(self.settings.get(K_SOUND)?, d.sound_enabled),
+            sound_volume: self
+                .settings
+                .get(K_VOLUME)?
+                .and_then(|v| v.parse::<u8>().ok())
+                .map_or(d.sound_volume, |v| v.min(100)),
+            pill_hidden: parse_bool(self.settings.get(K_PILL_HIDDEN)?, d.pill_hidden),
+            accent: Accent::parse(self.settings.get(K_ACCENT)?.as_deref()),
+            glass: parse_bool(self.settings.get(K_GLASS)?, d.glass),
+        })
+    }
+
+    /// Writes every preference.
+    pub fn save(&self, p: &Prefs) -> Result<(), SettingsError> {
+        self.settings.set(K_AUTO, bool_str(p.auto_enabled))?;
+        self.settings
+            .set(K_API_OPT_IN, bool_str(p.api_auto_opt_in))?;
+        self.settings
+            .set(K_API_ALL, bool_str(p.rules.api_all_apps))?;
+        self.settings
+            .set(K_API_ALLOWED, &AppRules::join_list(&p.rules.api_allowed))?;
+        self.settings
+            .set(K_BLOCKED, &AppRules::join_list(&p.rules.blocked))?;
+        self.settings.set(K_SOUND, bool_str(p.sound_enabled))?;
+        self.settings
+            .set(K_VOLUME, &p.sound_volume.min(100).to_string())?;
+        self.settings.set(K_PILL_HIDDEN, bool_str(p.pill_hidden))?;
+        self.settings.set(K_ACCENT, p.accent.id())?;
+        self.settings.set(K_GLASS, bool_str(p.glass))?;
+        Ok(())
+    }
+
+    /// Reads the saved pill position for a monitor as fractions of its work area.
+    pub fn pill_position(&self, monitor_key: &str) -> Result<Option<(f32, f32)>, SettingsError> {
+        let Some(v) = self.settings.get(&format!("{K_POS_PREFIX}{monitor_key}"))? else {
+            return Ok(None);
+        };
+        let mut it = v.split(',');
+        let x = it.next().and_then(|s| s.parse::<f32>().ok());
+        let y = it.next().and_then(|s| s.parse::<f32>().ok());
+        Ok(x.zip(y)
+            .map(|(x, y)| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))))
+    }
+
+    /// Saves the pill position for a monitor as fractions of its work area.
+    pub fn set_pill_position(
+        &self,
+        monitor_key: &str,
+        fx: f32,
+        fy: f32,
+    ) -> Result<(), SettingsError> {
+        self.settings.set(
+            &format!("{K_POS_PREFIX}{monitor_key}"),
+            &format!("{:.4},{:.4}", fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::settings::SqliteSettingsStore;
+
+    fn store() -> PrefsStore {
+        let db = Arc::new(Db::open_in_memory().expect("db"));
+        PrefsStore::new(Arc::new(SqliteSettingsStore::new(db)))
+    }
+
+    #[test]
+    fn defaults_are_calm_and_private() {
+        let p = store().load().expect("load");
+        assert!(p.auto_enabled);
+        assert!(!p.api_auto_opt_in, "API auto mode is opt-in");
+        assert!(!p.rules.api_all_apps);
+        assert!(p.sound_enabled);
+        assert!(!p.pill_hidden);
+        assert_eq!(p.accent, Accent::LavenderMint);
+    }
+
+    #[test]
+    fn prefs_round_trip() {
+        let s = store();
+        let p = Prefs {
+            auto_enabled: false,
+            api_auto_opt_in: true,
+            rules: AppRules {
+                blocked: vec!["code.exe".into()],
+                api_allowed: vec!["notepad.exe".into()],
+                api_all_apps: false,
+            },
+            sound_volume: 80,
+            accent: Accent::Sage,
+            ..Prefs::default()
+        };
+        s.save(&p).expect("save");
+        assert_eq!(s.load().expect("load"), p);
+    }
+
+    #[test]
+    fn pill_positions_are_remembered_per_monitor_and_clamped() {
+        let s = store();
+        assert_eq!(s.pill_position("DISPLAY1-1920x1080").expect("p"), None);
+        s.set_pill_position("DISPLAY1-1920x1080", 0.5, 1.4)
+            .expect("set");
+        s.set_pill_position("DISPLAY2-2560x1440", 0.1, 0.2)
+            .expect("set");
+        assert_eq!(
+            s.pill_position("DISPLAY1-1920x1080").expect("p"),
+            Some((0.5, 1.0))
+        );
+        assert_eq!(
+            s.pill_position("DISPLAY2-2560x1440").expect("p"),
+            Some((0.1, 0.2))
+        );
+    }
+}
