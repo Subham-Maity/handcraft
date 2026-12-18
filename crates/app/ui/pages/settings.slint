@@ -16,6 +16,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> api-recommendation: "";
     in-out property <bool> auto-enabled: true;
     in-out property <float> auto-pause-sec: 5.0;
+    in-out property <bool> underline-spelling: true;
     in-out property <bool> api-auto-opt-in: false;
     in-out property <bool> api-all-apps: false;
     in-out property <string> api-allowed-apps: "";
@@ -224,6 +225,12 @@ export component SettingsPage inherits Rectangle {
                 CheckBox {
                     text: "Fix the sentence I just wrote, quietly, when I pause";
                     checked <=> root.auto-enabled;
+                    toggled => { root.dirty = true; }
+                }
+
+                CheckBox {
+                    text: "Underline spelling mistakes";
+                    checked <=> root.underline-spelling;
                     toggled => { root.dirty = true; }
                 }
 

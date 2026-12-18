@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use handcraft_core::bridge::{
     BridgeError, CaptureMethod, CaptureTarget, CapturedText, CopyReason, FieldSnapshot,
-    ReplaceOutcome, SnapshotScope, TextBridge,
+    ReplaceOutcome, ScreenRect, SnapshotScope, TextBridge,
 };
 use handcraft_core::text::UserText;
 use tracing::warn;
@@ -27,6 +27,7 @@ use super::input::{
 use super::uia::{
     UiaFocusInfo, focused_runtime_id_matches, init_uiautomation, inspect_focused,
     select_in_document, select_in_paragraph, snapshot_document_with_scope, snapshot_paragraph,
+    word_rects as uia_word_rects,
 };
 
 const DEFAULT_PASTE_SETTLE: Duration = Duration::from_millis(150);
@@ -57,6 +58,10 @@ enum BridgeJob {
         replacement: String,
         settle: Duration,
         reply: mpsc::Sender<Result<ReplaceOutcome, BridgeError>>,
+    },
+    WordRects {
+        ranges: Vec<(usize, usize)>,
+        reply: mpsc::Sender<Result<Vec<ScreenRect>, BridgeError>>,
     },
 }
 
@@ -178,6 +183,19 @@ impl TextBridge for WindowsTextBridge {
         activity::keyboard_idle_millis().or_else(activity::idle_millis)
     }
 
+    fn word_rects(&self, ranges: &[(usize, usize)]) -> Result<Vec<ScreenRect>, BridgeError> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(BridgeJob::WordRects {
+                ranges: ranges.to_vec(),
+                reply: reply_tx,
+            })
+            .map_err(|_| BridgeError::Os("bridge worker thread exited".to_string()))?;
+        reply_rx
+            .recv_timeout(UIA_CALL_TIMEOUT)
+            .map_err(|_| BridgeError::Timeout("reading word rectangles"))?
+    }
+
     fn copy_to_clipboard(&self, text: &str) -> Result<(), BridgeError> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
@@ -243,6 +261,10 @@ fn bridge_thread_loop(
             BridgeJob::Copy { text, reply } => {
                 let res = write_unicode_text(&text, false).map(|_| ());
                 // Intentionally ignore: caller may have dropped receiver.
+                let _ = reply.send(res);
+            }
+            BridgeJob::WordRects { ranges, reply } => {
+                let res = uia_word_rects(&uia, &ranges);
                 let _ = reply.send(res);
             }
             BridgeJob::Snapshot { reply } => {

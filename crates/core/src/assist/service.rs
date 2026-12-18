@@ -107,6 +107,11 @@ pub trait AssistService: Send + Sync {
 
     /// Cancels the request identified by `id` if it is currently active.
     fn cancel(&self, id: AssistRequestId);
+
+    /// Returns the loaded dictionary lookup, if available.
+    fn word_lookup(&self) -> Option<Arc<dyn WordLookup>> {
+        None
+    }
 }
 
 struct ActiveRequest {
@@ -329,6 +334,10 @@ impl AssistService for DefaultAssistService {
                 self.engine.cancel(eid);
             }
         }
+    }
+
+    fn word_lookup(&self) -> Option<Arc<dyn WordLookup>> {
+        Some(Arc::clone(&self.words))
     }
 }
 

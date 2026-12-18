@@ -163,4 +163,10 @@ pub trait TextBridge: Send + Sync {
     fn idle_millis(&self) -> Option<u64> {
         None
     }
+
+    /// Screen bounding rectangles for UTF-16 ranges `(start, end)` in the focused document.
+    fn word_rects(&self, ranges: &[(usize, usize)]) -> Result<Vec<ScreenRect>, BridgeError> {
+        let _ = ranges;
+        Ok(vec![])
+    }
 }

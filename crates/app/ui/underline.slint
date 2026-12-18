@@ -1,0 +1,42 @@
+export struct UnderlineItem {
+    x: length,
+    y: length,
+    width: length,
+    kind: string, // "spell" | "grammar" | "green"
+}
+
+// Borderless, transparent, click-through, always-on-top overlay for underlines.
+export component UnderlineWindow inherits Window {
+    title: "Handcraft Underlines";
+    always-on-top: true;
+    no-frame: true;
+    background: transparent;
+
+    in property <[UnderlineItem]> items: [];
+    in property <float> green-opacity: 1.0;
+
+    for item in root.items: Rectangle {
+        x: item.x;
+        y: item.y;
+        width: item.width;
+        height: item.kind == "green" ? 4px : 3px;
+        background: item.kind == "green" ? #22c55e.with-alpha(0.38 * root.green-opacity) : transparent;
+        border-radius: item.kind == "green" ? 2px : 0px;
+        clip: true;
+
+        if item.kind != "green": Path {
+            x: 0px;
+            y: 0px;
+            width: Math.max(item.width, 12px);
+            height: 3px;
+            stroke: item.kind == "grammar" ? #f5a524 : #ff4d4f;
+            stroke-width: 1.3px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 24;
+            viewbox-height: 3;
+            commands: "M 0 2.2 L 2 0.5 L 4 2.2 L 6 0.5 L 8 2.2 L 10 0.5 L 12 2.2 L 14 0.5 L 16 2.2 L 18 0.5 L 20 2.2 L 22 0.5 L 24 2.2";
+        }
+    }
+}
+

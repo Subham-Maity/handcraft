@@ -235,6 +235,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let underline_win = match UnderlineWindow::new() {
+        Ok(win) => win,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to create underline window");
+            eprintln!("failed to create underline window: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let setup_win = match SetupWindow::new() {
         Ok(win) => win,
         Err(err) => {
@@ -275,6 +283,7 @@ fn main() -> ExitCode {
         popup,
         pill: pill_win,
         stitch: stitch_win,
+        underline: underline_win,
         setup: setup_win,
     };
     if let Err(err) = ui::run_gui(

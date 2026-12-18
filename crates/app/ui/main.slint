@@ -8,6 +8,7 @@ export { AppTray } from "tray.slint";
 export { PopupWindow, PopupSuggestion } from "popup.slint";
 export { PillWindow } from "components/pill.slint";
 export { StitchWindow } from "components/stitch.slint";
+export { UnderlineWindow, UnderlineItem } from "underline.slint";
 export { SetupWindow } from "components/setup.slint";
 export { Accent } from "theme.slint";
 export { ModelRowItem, CacheEntryItem }
@@ -29,6 +30,7 @@ export component MainWindow inherits Window {
     in-out property <[ToastMessage]> toasts: [];
     in-out property <bool> auto-enabled: true;
     in-out property <float> auto-pause-sec: 5.0;
+    in-out property <bool> underline-spelling: true;
     in-out property <bool> api-auto-opt-in: false;
     in-out property <bool> api-all-apps: false;
     in-out property <string> api-allowed-apps: "";
@@ -178,6 +180,7 @@ export component MainWindow inherits Window {
             api-recommendation: root.api-recommendation;
             auto-enabled <=> root.auto-enabled;
             auto-pause-sec <=> root.auto-pause-sec;
+            underline-spelling <=> root.underline-spelling;
             api-auto-opt-in <=> root.api-auto-opt-in;
             api-all-apps <=> root.api-all-apps;
             api-allowed-apps <=> root.api-allowed-apps;

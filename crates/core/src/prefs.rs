@@ -7,6 +7,7 @@ use crate::settings::{SettingsError, SettingsStore};
 
 const K_AUTO: &str = "auto.enabled";
 const K_AUTO_PAUSE_MS: &str = "auto.pause_ms";
+const K_UNDERLINE_SPELLING: &str = "auto.underline_spelling";
 const K_API_OPT_IN: &str = "auto.api_opt_in";
 const K_API_ALL: &str = "auto.api_all_apps";
 const K_API_ALLOWED: &str = "auto.api_allowed";
@@ -83,6 +84,8 @@ pub struct Prefs {
     pub auto_enabled: bool,
     /// Quiet time (ms) before auto mode checks the text box (1500-10000).
     pub auto_pause_ms: u32,
+    /// Show local red underlines for misspelled words.
+    pub underline_spelling: bool,
     /// The person agreed that auto mode may send sentences to their API provider.
     pub api_auto_opt_in: bool,
     /// Per-app rules.
@@ -104,6 +107,7 @@ impl Default for Prefs {
         Self {
             auto_enabled: true,
             auto_pause_ms: DEFAULT_AUTO_PAUSE_MS,
+            underline_spelling: true,
             api_auto_opt_in: false,
             rules: AppRules::default(),
             sound_enabled: true,
@@ -148,6 +152,10 @@ impl PrefsStore {
                 .get(K_AUTO_PAUSE_MS)?
                 .and_then(|v| v.parse::<u32>().ok())
                 .map_or(d.auto_pause_ms, |v| v.clamp(1_500, 10_000)),
+            underline_spelling: parse_bool(
+                self.settings.get(K_UNDERLINE_SPELLING)?,
+                d.underline_spelling,
+            ),
             api_auto_opt_in: parse_bool(self.settings.get(K_API_OPT_IN)?, d.api_auto_opt_in),
             rules: AppRules {
                 blocked: AppRules::parse_list(&self.settings.get(K_BLOCKED)?.unwrap_or_default()),
@@ -175,6 +183,8 @@ impl PrefsStore {
             K_AUTO_PAUSE_MS,
             &p.auto_pause_ms.clamp(1_500, 10_000).to_string(),
         )?;
+        self.settings
+            .set(K_UNDERLINE_SPELLING, bool_str(p.underline_spelling))?;
         self.settings
             .set(K_API_OPT_IN, bool_str(p.api_auto_opt_in))?;
         self.settings

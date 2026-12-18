@@ -1,11 +1,15 @@
 //! Auto mode on the background runtime: the typing-pause poller and its commands.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use handcraft_core::assist::AssistService;
 use handcraft_core::autofix::pause::{self, SHORT_PAUSE};
-use handcraft_core::autofix::{AutoDeps, AutoFixController, AutoStatus, PauseDetector, PauseEvent};
+use handcraft_core::autofix::{
+    AutoDeps, AutoFixController, AutoStatus, PauseDetector, PauseEvent,
+    find_misspellings_with_caret,
+};
 use handcraft_core::inference::{EngineStatus, RuntimeParams};
 use handcraft_core::prefs::Prefs;
 use handcraft_core::sound::Cue;
@@ -13,8 +17,14 @@ use slint::Weak;
 
 use crate::MainWindow;
 use crate::bootstrap::state::AppState;
-use crate::ui::pill;
 use crate::ui::toast::{ToastKind, show_toast};
+use crate::ui::{pill, underline};
+
+static SLOW_UNDERLINE_APPS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn slow_underline_apps() -> &'static Mutex<HashSet<String>> {
+    SLOW_UNDERLINE_APPS.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 /// How often the poller looks at the idle time while auto mode is on.
 const POLL_ACTIVE: Duration = Duration::from_millis(250);
@@ -43,6 +53,7 @@ pub fn start(state: Arc<AppState>) {
     let st_loaded = Arc::clone(&state);
     let st_warm = Arc::clone(&state);
     let assist: Arc<dyn AssistService> = state.assist.clone();
+    let state_for_status = Arc::clone(&state);
     let deps = AutoDeps {
         bridge: Arc::clone(&state.bridge),
         assist,
@@ -55,7 +66,17 @@ pub fn start(state: Arc<AppState>) {
             let st = Arc::clone(&st_warm);
             handle.spawn(async move { warm_local_model(&st).await });
         }),
-        status: Arc::new(|status: AutoStatus, anchor| pill::post_status(status, anchor)),
+        status: Arc::new(move |status: AutoStatus, anchor| {
+            if matches!(status, AutoStatus::Fixed { .. }) {
+                underline::post_hide();
+                let state_refresh = Arc::clone(&state_for_status);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    refresh_underlines(state_refresh).await;
+                });
+            }
+            pill::post_status(status, anchor);
+        }),
     };
     let controller = AutoFixController::new(deps);
     // Intentionally ignore: a second start keeps the first controller.
@@ -108,6 +129,7 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
         match detector.observe(idle_dur, long_pause) {
             PauseEvent::Active => {
                 controller.on_activity();
+                underline::post_hide();
                 if !typing {
                     typing = true;
                     pill::post_typing(true);
@@ -117,6 +139,8 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
                 typing = false;
                 pill::post_typing(false);
                 pill::post_countdown(pause::progress(idle_dur, long_pause));
+                let s = Arc::clone(&state);
+                tokio::spawn(async move { refresh_underlines(s).await });
             }
             PauseEvent::Paused => {
                 typing = false;
@@ -237,6 +261,7 @@ pub fn push_prefs(weak: &Weak<MainWindow>, prefs: &Prefs) {
         if let Some(win) = weak.upgrade() {
             win.set_auto_enabled(prefs.auto_enabled);
             win.set_auto_pause_sec(prefs.auto_pause_ms as f32 / 1000.0);
+            win.set_underline_spelling(prefs.underline_spelling);
             win.set_api_auto_opt_in(prefs.api_auto_opt_in);
             win.set_api_all_apps(prefs.rules.api_all_apps);
             win.set_api_allowed_apps(prefs.rules.api_allowed.join(", ").into());
@@ -257,6 +282,7 @@ pub fn prefs_from_window(win: &MainWindow, current: &Prefs) -> Prefs {
     p.auto_pause_ms = (win.get_auto_pause_sec() * 1000.0)
         .round()
         .clamp(1_500.0, 10_000.0) as u32;
+    p.underline_spelling = win.get_underline_spelling();
     p.api_auto_opt_in = win.get_api_auto_opt_in();
     p.rules.api_all_apps = win.get_api_all_apps();
     p.rules.api_allowed = AppRules::parse_list(win.get_api_allowed_apps().as_str());
@@ -266,4 +292,67 @@ pub fn prefs_from_window(win: &MainWindow, current: &Prefs) -> Prefs {
     p.sound_volume = win.get_sound_volume().clamp(0.0, 100.0).round() as u8;
     p.accent = pill::accent_from_index(win.get_accent_index());
     p
+}
+
+async fn refresh_underlines(state: Arc<AppState>) {
+    let prefs = state.prefs_now();
+    if !prefs.auto_enabled || !prefs.underline_spelling {
+        underline::post_hide();
+        return;
+    }
+    let Some(words) = state.assist.word_lookup() else {
+        return;
+    };
+    let started = Instant::now();
+    let bridge = Arc::clone(&state.bridge);
+    let Ok(Ok(snapshot)) = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await
+    else {
+        underline::post_hide();
+        return;
+    };
+    if snapshot.read_only
+        || snapshot.process_name.is_empty()
+        || prefs.rules.check(&snapshot.process_name, false).is_err()
+    {
+        underline::post_hide();
+        return;
+    }
+    if slow_underline_apps()
+        .lock()
+        .map(|g| g.contains(&snapshot.process_name))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let Some(anchor) = snapshot.anchor else {
+        underline::post_hide();
+        return;
+    };
+    let misses = find_misspellings_with_caret(
+        snapshot.paragraph.expose(),
+        snapshot.caret_utf16,
+        words.as_ref(),
+    );
+    if misses.is_empty() {
+        underline::post_hide();
+        return;
+    }
+    let ranges: Vec<(usize, usize)> = misses
+        .into_iter()
+        .map(|m| (m.start_utf16, m.end_utf16))
+        .collect();
+    let bridge = Arc::clone(&state.bridge);
+    let Ok(Ok(rects)) = tokio::task::spawn_blocking(move || bridge.word_rects(&ranges)).await
+    else {
+        underline::post_hide();
+        return;
+    };
+    let ms = started.elapsed().as_millis() as u64;
+    tracing::debug!(ms, count = rects.len(), "underline: refreshed");
+    if ms >= 60
+        && let Ok(mut g) = slow_underline_apps().lock()
+    {
+        g.insert(snapshot.process_name);
+    }
+    underline::post_underlines(anchor, rects);
 }

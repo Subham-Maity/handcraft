@@ -7,6 +7,7 @@ pub mod pill;
 pub mod popup;
 pub mod settings;
 pub mod toast;
+pub mod underline;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,7 +22,9 @@ use crate::bootstrap::runtime::{AppCommand, BackgroundRuntime};
 use crate::bootstrap::state::AppState;
 use crate::hotkey::register_global_hotkey;
 use crate::ui::toast::{ToastKind, show_toast};
-use crate::{AppTray, MainWindow, PillWindow, PopupWindow, SetupWindow, StitchWindow};
+use crate::{
+    AppTray, MainWindow, PillWindow, PopupWindow, SetupWindow, StitchWindow, UnderlineWindow,
+};
 
 /// Shared handle allowing background tasks to update the system tray status line.
 #[derive(Clone, Default)]
@@ -233,6 +236,8 @@ pub struct GuiWindows {
     pub pill: PillWindow,
     /// The in-field stitch overlay.
     pub stitch: StitchWindow,
+    /// The spelling/grammar underline overlay.
+    pub underline: UnderlineWindow,
     /// The first-run setup card.
     pub setup: SetupWindow,
 }
@@ -250,8 +255,10 @@ pub fn run_gui(
         popup,
         pill: pill_win,
         stitch: stitch_win,
+        underline: underline_win,
         setup: setup_win,
     } = windows;
+    underline::install(underline_win);
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     wire_callbacks(&window, &popup, rt, &state);
     {

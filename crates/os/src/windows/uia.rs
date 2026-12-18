@@ -392,3 +392,112 @@ pub fn select_in_document(
     target.select().map_err(os)?;
     Ok(())
 }
+
+/// Returns the screen bounding rectangle (last line rect) for each `(start, end)` UTF-16 range
+/// in the focused document, without changing the selection.
+pub fn word_rects(
+    uia: &UIAutomation,
+    ranges: &[(usize, usize)],
+) -> Result<Vec<ScreenRect>, BridgeError> {
+    if ranges.is_empty() {
+        return Ok(Vec::new());
+    }
+    let element = uia
+        .get_focused_element()
+        .map_err(|e| BridgeError::Os(format!("get_focused_element: {e}")))?;
+    let text_pat = element
+        .get_pattern::<UITextPattern>()
+        .map_err(|_| BridgeError::UnsupportedTarget("no text pattern".to_string()))?;
+    let doc_range = text_pat
+        .get_document_range()
+        .map_err(|e| BridgeError::Os(format!("get_document_range: {e}")))?;
+    let os = |e: uiautomation::Error| BridgeError::Os(format!("word_rects: {e}"));
+
+    let mut out = Vec::with_capacity(ranges.len());
+    for &(start, end) in ranges {
+        let Ok(start_i32) = i32::try_from(start) else {
+            continue;
+        };
+        let Ok(end_i32) = i32::try_from(end) else {
+            continue;
+        };
+        let r = doc_range.clone();
+        r.move_endpoint_by_range(
+            TextPatternRangeEndpoint::End,
+            &doc_range,
+            TextPatternRangeEndpoint::Start,
+        )
+        .map_err(os)?;
+        let moved_end = r
+            .move_endpoint_by_unit(TextPatternRangeEndpoint::End, TextUnit::Character, end_i32)
+            .map_err(os)?;
+        let moved_start = r
+            .move_endpoint_by_unit(
+                TextPatternRangeEndpoint::Start,
+                TextUnit::Character,
+                start_i32,
+            )
+            .map_err(os)?;
+        if moved_end != end_i32 || moved_start != start_i32 {
+            continue;
+        }
+        if let Some(rect) = range_last_rect(&r) {
+            out.push(rect);
+        }
+    }
+    Ok(out)
+}
+
+fn range_last_rect(r: &uiautomation::patterns::UITextRange) -> Option<ScreenRect> {
+    use windows_sys::Win32::System::Com::SAFEARRAY;
+    use windows_sys::Win32::System::Ole::{
+        SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
+        SafeArrayUnaccessData,
+    };
+
+    // SAFETY: `r.as_ref()` is a valid `IUIAutomationTextRange`; `GetBoundingRectangles` allocates a SAFEARRAY of `f64`.
+    let sa = unsafe { r.as_ref().GetBoundingRectangles().ok()? };
+    if sa.is_null() {
+        return None;
+    }
+    let sa_sys = sa as *mut SAFEARRAY;
+    let mut lbound = 0i32;
+    let mut ubound = -1i32;
+    // SAFETY: `sa_sys` is a valid 1-D SAFEARRAY returned by UIA.
+    let ok_bounds = unsafe {
+        SafeArrayGetLBound(sa_sys, 1, &mut lbound) == 0
+            && SafeArrayGetUBound(sa_sys, 1, &mut ubound) == 0
+    };
+    let mut result = None;
+    if ok_bounds && ubound >= lbound {
+        let count = (ubound - lbound + 1) as usize;
+        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `sa_sys` is locked for reading via `SafeArrayAccessData` and unlocked below.
+        if unsafe { SafeArrayAccessData(sa_sys, &mut ptr) } == 0 && !ptr.is_null() {
+            // SAFETY: UIA `GetBoundingRectangles` returns `count` `f64` values `[left, top, width, height, ...]`.
+            let coords = unsafe { std::slice::from_raw_parts(ptr as *const f64, count) };
+            if coords.len() >= 4 {
+                let last = (coords.len() / 4) * 4 - 4;
+                let w = coords[last + 2].round() as i32;
+                let h = coords[last + 3].round() as i32;
+                if w > 0 && h > 0 {
+                    result = Some(ScreenRect {
+                        x: coords[last].round() as i32,
+                        y: coords[last + 1].round() as i32,
+                        width: w,
+                        height: h,
+                    });
+                }
+            }
+            // SAFETY: balances `SafeArrayAccessData` above.
+            unsafe {
+                SafeArrayUnaccessData(sa_sys);
+            }
+        }
+    }
+    // SAFETY: frees the SAFEARRAY allocated by `GetBoundingRectangles`.
+    unsafe {
+        SafeArrayDestroy(sa_sys);
+    }
+    result
+}
