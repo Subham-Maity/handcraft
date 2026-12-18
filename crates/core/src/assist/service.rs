@@ -474,9 +474,8 @@ async fn run_assist(params: RunParams) {
         return;
     };
 
-    let target_total = current_count
-        .saturating_add(BATCH_SIZE)
-        .min(MAX_SUGGESTIONS);
+    let batch = if request.primary_only { 1 } else { BATCH_SIZE };
+    let target_total = current_count.saturating_add(batch).min(MAX_SUGGESTIONS);
 
     // 5. Cache lookup and auto-continue if fewer than target_total.
     let mut accepted = Vec::new();

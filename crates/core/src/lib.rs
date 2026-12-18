@@ -10,6 +10,7 @@ pub mod cache;
 pub mod catalog;
 pub mod constant;
 pub mod db;
+pub mod engine_config;
 pub mod error;
 pub mod fastpath;
 pub mod hardware;

@@ -84,6 +84,8 @@ pub struct AssistRequest {
     pub text: UserText,
     /// Optional rewrite instruction (required when `action` is [`Action::Rewrite`]).
     pub instruction: Option<UserText>,
+    /// When `true`, only the single primary result is produced (no variants).
+    pub primary_only: bool,
 }
 
 impl AssistRequest {
@@ -97,9 +99,16 @@ impl AssistRequest {
             action,
             text,
             instruction,
+            primary_only: false,
         };
         req.validate()?;
         Ok(req)
+    }
+
+    /// Restricts the request to the single primary result (used by auto mode).
+    pub fn primary_only(mut self) -> Self {
+        self.primary_only = true;
+        self
     }
 
     /// Validates input length, non-blankness, and action-specific instruction rules.
