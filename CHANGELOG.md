@@ -2,6 +2,11 @@
 
 All notable changes to Handcraft are documented in this file.
 
+## [2.0.1] - 2026-12-18
+
+### Fixed
+- Windows shell and smoke test checks, plus popup layout and quick-fix improvements.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
