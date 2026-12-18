@@ -22,7 +22,7 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundleExecutable</key><string>handcraft</string>
   <key>CFBundleIdentifier</key><string>com.handcraft.app</string>
   <key>CFBundleName</key><string>Handcraft</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>0.2.0</string>
   <key>LSUIElement</key><true/>
 </dict>
 </plist>

@@ -1,5 +1,6 @@
 param(
-    [string]$OutDir = "dist"
+    [string]$OutDir = "dist",
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -7,11 +8,15 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $repoRoot
 try {
+    if (-not $Version) {
+        $Version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+    }
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
     $stage = Join-Path $OutDir "stage-windows-x64"
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "catalog") | Out-Null
 
+    # Only the app, its two workers, the catalog and the licenses ship. Developer tools never do.
     Copy-Item -Force "target\release\handcraft.exe" $stage
     Copy-Item -Force "target\release\handcraft-worker-avx2.exe" $stage
     Copy-Item -Force "target\release\handcraft-worker-compat.exe" $stage
@@ -24,13 +29,19 @@ try {
     Compress-Archive -Path "$stage\*" -DestinationPath $zipPath
 
     $makensis = Get-Command makensis -ErrorAction SilentlyContinue
+    if (-not $makensis) {
+        $candidate = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+        if (Test-Path $candidate) { $makensis = Get-Item $candidate }
+    }
     if ($makensis) {
         $setupPath = Join-Path $OutDir "Handcraft-windows-x64-setup.exe"
-        & makensis.exe "/DSTAGE_DIR=$stage" "/DOUT_FILE=$setupPath" "scripts\windows-installer.nsi"
+        & $makensis.Source "/DSTAGE_DIR=$stage" "/DOUT_FILE=$setupPath" "/DVERSION=$Version" "scripts\windows-installer.nsi"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } else {
-        Write-Warning "makensis not found on PATH; skipped NSIS installer build."
+        Write-Warning "makensis not found; skipped NSIS installer build."
     }
+
+    Remove-Item -Recurse -Force $stage
 }
 finally {
     Pop-Location

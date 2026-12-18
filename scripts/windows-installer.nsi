@@ -1,6 +1,15 @@
 !include "MUI2.nsh"
 
-Name "Handcraft"
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+
+Name "Handcraft ${VERSION}"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "Handcraft"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "Handcraft setup"
 OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\Handcraft"
 RequestExecutionLevel user
