@@ -55,6 +55,9 @@ rfd = "0.18.0"
 # Testing
 mockall = "0.15.0"
 
+# HTTP (user-opted third-party API mode)
+ureq = { version = "2", features = ["json"] }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

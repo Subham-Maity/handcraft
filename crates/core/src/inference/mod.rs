@@ -1,10 +1,12 @@
 //! Inference protocol, engine trait, and worker client.
 
+pub mod api_client;
 pub mod engine;
 pub mod error;
 pub mod protocol;
 pub mod worker_client;
 
+pub use api_client::{ApiConfig, ApiInferenceEngine, ApiProvider, SwitchableEngine};
 pub use engine::{
     BenchRequest, BenchResult, DEFAULT_N_CTX, EngineStatus, GenerateEvent, GenerateRequest,
     InferenceEngine, InferenceEvent, LoadInfo, ModelConfig, RuntimeParams,

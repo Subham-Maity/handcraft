@@ -1,0 +1,428 @@
+//! Third-party API inference connector and switchable local/API engine.
+//!
+//! When connected to an API provider, [`SwitchableEngine::connect_api`] unloads
+//! the local `llama.cpp` worker so the ~700 MB GGUF model is freed from RAM.
+
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use zeroize::Zeroizing;
+
+use crate::BoxFuture;
+use crate::prompt::PromptAction;
+
+use super::engine::{
+    BenchRequest, BenchResult, EngineStatus, GenerateRequest, InferenceEngine, InferenceEvent,
+    LoadInfo, ModelConfig, RuntimeParams,
+};
+use super::error::InferenceError;
+use super::protocol::TextSegment;
+
+/// Supported third-party LLM API providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiProvider {
+    /// Google Gemini (`generativelanguage.googleapis.com`).
+    Gemini,
+    /// DeepSeek (`api.deepseek.com`).
+    DeepSeek,
+    /// OpenAI / OpenModel-compatible (`api.openai.com`).
+    OpenAi,
+    /// Anthropic Claude (`api.anthropic.com`).
+    Claude,
+    /// NVIDIA Nemotron (`integrate.api.nvidia.com`).
+    Nemotron,
+    /// xAI Grok (`api.x.ai`).
+    Grok,
+}
+
+impl ApiProvider {
+    /// Default lightweight/fast model name for this provider.
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini-2.5-flash",
+            Self::DeepSeek => "deepseek-chat",
+            Self::OpenAi => "gpt-4o-mini",
+            Self::Claude => "claude-3-5-haiku-latest",
+            Self::Nemotron => "nvidia/llama-3.1-nemotron-70b-instruct",
+            Self::Grok => "grok-2-latest",
+        }
+    }
+
+    /// Human-readable provider label.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Gemini => "Gemini",
+            Self::DeepSeek => "DeepSeek",
+            Self::OpenAi => "OpenAI",
+            Self::Claude => "Claude",
+            Self::Nemotron => "Nemotron",
+            Self::Grok => "Grok",
+        }
+    }
+}
+
+/// Configuration for [`ApiInferenceEngine`].
+///
+/// The API key is stored in [`Zeroizing`] and redacted in [`std::fmt::Debug`].
+#[derive(Clone)]
+pub struct ApiConfig {
+    /// Target API provider.
+    pub provider: ApiProvider,
+    /// Secret API key (zeroized on drop, never logged).
+    pub api_key: Zeroizing<String>,
+    /// Model identifier for the chosen provider.
+    pub model: String,
+}
+
+impl std::fmt::Debug for ApiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiConfig")
+            .field("provider", &self.provider)
+            .field("api_key", &"[REDACTED]")
+            .field("model", &self.model)
+            .finish()
+    }
+}
+
+impl ApiConfig {
+    /// Creates a new [`ApiConfig`] using the provider's default model if `model` is empty.
+    pub fn new(
+        provider: ApiProvider,
+        api_key: impl Into<String>,
+        model: impl Into<String>,
+    ) -> Self {
+        let model = model.into();
+        let model = if model.trim().is_empty() {
+            provider.default_model().to_string()
+        } else {
+            model
+        };
+        Self {
+            provider,
+            api_key: Zeroizing::new(api_key.into()),
+            model,
+        }
+    }
+}
+
+/// [`InferenceEngine`] backed by a third-party HTTPS API via `ureq`.
+pub struct ApiInferenceEngine {
+    config: ApiConfig,
+    agent: ureq::Agent,
+}
+
+impl ApiInferenceEngine {
+    /// Creates a new API engine with a reusable `ureq::Agent` connection pool.
+    pub fn new(config: ApiConfig) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(30))
+            .build();
+        Self { config, agent }
+    }
+
+    /// Asks the connected API model to recommend the best low-RAM local GGUF model
+    /// from `catalog_summary` for the given `hardware_summary`.
+    pub async fn recommend_local_model(
+        &self,
+        hardware_summary: &str,
+        catalog_summary: &str,
+    ) -> Result<String, InferenceError> {
+        let system = "You are a hardware-aware local LLM advisor. Given PC specs and a model catalog, \
+                      recommend the single best local GGUF model for low RAM usage and explain why in 2 short sentences.";
+        let user =
+            format!("PC Hardware:\n{hardware_summary}\n\nAvailable Catalog:\n{catalog_summary}");
+        self.call_chat(system, &user, 256).await
+    }
+
+    async fn call_chat(
+        &self,
+        system: &str,
+        user: &str,
+        max_tokens: u32,
+    ) -> Result<String, InferenceError> {
+        let agent = self.agent.clone();
+        let config = self.config.clone();
+        let system = system.to_string();
+        let user = user.to_string();
+
+        tokio::task::spawn_blocking(move || {
+            send_provider_request(&agent, &config, &system, &user, max_tokens)
+        })
+        .await
+        .map_err(|e| InferenceError::WorkerCrashed(format!("API task join error: {e}")))?
+    }
+}
+
+impl InferenceEngine for ApiInferenceEngine {
+    fn ensure_loaded<'a>(
+        &'a self,
+        _model: &'a ModelConfig,
+        _params: RuntimeParams,
+    ) -> BoxFuture<'a, Result<LoadInfo, InferenceError>> {
+        Box::pin(async {
+            Ok(LoadInfo {
+                load_ms: 0,
+                n_ctx_train: 8192,
+                peak_rss_bytes: 0,
+                already_loaded: true,
+            })
+        })
+    }
+
+    fn generate<'a>(
+        &'a self,
+        req: GenerateRequest,
+        events: mpsc::Sender<InferenceEvent>,
+    ) -> BoxFuture<'a, Result<(), InferenceError>> {
+        Box::pin(async move {
+            let (system, user) = format_prompt(&req.action, &req.segments);
+            let started = Instant::now();
+            let text = self.call_chat(&system, &user, req.max_tokens).await?;
+            let ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let tokens = u32::try_from(text.split_whitespace().count()).unwrap_or(0);
+
+            let _ = events
+                .send(InferenceEvent::Done {
+                    request_id: req.id,
+                    index: req.start_index,
+                    text,
+                    tokens,
+                    ms,
+                    truncated: false,
+                })
+                .await;
+            Ok(())
+        })
+    }
+
+    fn cancel(&self, _request_id: u64) {}
+
+    fn unload(&self) -> BoxFuture<'_, Result<(), InferenceError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn bench(&self, _req: BenchRequest) -> BoxFuture<'_, Result<BenchResult, InferenceError>> {
+        Box::pin(async {
+            Ok(BenchResult {
+                prefill_tokens: 0,
+                prefill_ms: 0,
+                decode_tokens: 0,
+                decode_ms: 0,
+                peak_rss_bytes: 0,
+            })
+        })
+    }
+
+    fn status(&self) -> EngineStatus {
+        EngineStatus::Ready {
+            model_id: format!(
+                "{}:{}",
+                self.config.provider.display_name(),
+                self.config.model
+            ),
+        }
+    }
+}
+
+/// Wraps a local [`InferenceEngine`] and an optional [`ApiInferenceEngine`].
+///
+/// Connecting an API unloads the local worker so RAM drops from ~700 MB to a few MBs.
+pub struct SwitchableEngine {
+    local: Arc<dyn InferenceEngine>,
+    api: RwLock<Option<Arc<ApiInferenceEngine>>>,
+}
+
+impl SwitchableEngine {
+    /// Creates a new [`SwitchableEngine`] starting in local mode.
+    pub fn new(local: Arc<dyn InferenceEngine>) -> Self {
+        Self {
+            local,
+            api: RwLock::new(None),
+        }
+    }
+
+    /// Connects a third-party API provider and unloads the local model to free RAM.
+    pub async fn connect_api(&self, config: ApiConfig) -> Result<(), InferenceError> {
+        let engine = Arc::new(ApiInferenceEngine::new(config));
+        if let Ok(mut guard) = self.api.write() {
+            *guard = Some(engine);
+        }
+        self.local.unload().await
+    }
+
+    /// Disconnects the API provider and returns to local-model mode.
+    pub fn disconnect_api(&self) {
+        if let Ok(mut guard) = self.api.write() {
+            *guard = None;
+        }
+    }
+
+    /// Returns the active API engine if connected.
+    pub fn active_api(&self) -> Option<Arc<ApiInferenceEngine>> {
+        self.api.read().ok().and_then(|g| g.clone())
+    }
+
+    fn active(&self) -> Arc<dyn InferenceEngine> {
+        if let Some(api) = self.active_api() {
+            api
+        } else {
+            Arc::clone(&self.local)
+        }
+    }
+}
+
+impl InferenceEngine for SwitchableEngine {
+    fn ensure_loaded<'a>(
+        &'a self,
+        model: &'a ModelConfig,
+        params: RuntimeParams,
+    ) -> BoxFuture<'a, Result<LoadInfo, InferenceError>> {
+        let engine = self.active();
+        Box::pin(async move { engine.ensure_loaded(model, params).await })
+    }
+
+    fn generate<'a>(
+        &'a self,
+        req: GenerateRequest,
+        events: mpsc::Sender<InferenceEvent>,
+    ) -> BoxFuture<'a, Result<(), InferenceError>> {
+        let engine = self.active();
+        Box::pin(async move { engine.generate(req, events).await })
+    }
+
+    fn cancel(&self, request_id: u64) {
+        self.active().cancel(request_id);
+    }
+
+    fn unload(&self) -> BoxFuture<'_, Result<(), InferenceError>> {
+        let engine = self.active();
+        Box::pin(async move { engine.unload().await })
+    }
+
+    fn unload_if_idle(&self) -> BoxFuture<'_, bool> {
+        let engine = self.active();
+        Box::pin(async move { engine.unload_if_idle().await })
+    }
+
+    fn bench(&self, req: BenchRequest) -> BoxFuture<'_, Result<BenchResult, InferenceError>> {
+        let engine = self.active();
+        Box::pin(async move { engine.bench(req).await })
+    }
+
+    fn status(&self) -> EngineStatus {
+        self.active().status()
+    }
+}
+
+fn format_prompt(action: &PromptAction, segments: &[TextSegment]) -> (String, String) {
+    let text: String = segments
+        .iter()
+        .filter(|s| !s.special)
+        .map(|s| s.s.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let system = match action {
+        PromptAction::Fix => {
+            "Fix spelling, grammar, and punctuation. Return only the corrected text."
+        }
+        PromptAction::Rewrite => {
+            "Rewrite the user's text according to the instruction provided. \
+             Return only the rewritten text."
+        }
+        PromptAction::ImprovePrompt => {
+            "Improve this prompt to be clearer, more specific, and more effective for an LLM. \
+             Return only the improved prompt."
+        }
+    };
+    (system.to_string(), text)
+}
+
+fn send_provider_request(
+    agent: &ureq::Agent,
+    config: &ApiConfig,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> Result<String, InferenceError> {
+    let key = config.api_key.as_str();
+    let resp_json: Value = match config.provider {
+        ApiProvider::Gemini => {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+                config.model, key
+            );
+            let body = json!({
+                "systemInstruction": { "parts": [{ "text": system }] },
+                "contents": [{ "parts": [{ "text": user }] }],
+                "generationConfig": { "maxOutputTokens": max_tokens }
+            });
+            post_json(agent.post(&url), body)?
+        }
+        ApiProvider::Claude => {
+            let body = json!({
+                "model": config.model,
+                "max_tokens": max_tokens,
+                "system": system,
+                "messages": [{ "role": "user", "content": user }]
+            });
+            post_json(
+                agent
+                    .post("https://api.anthropic.com/v1/messages")
+                    .set("x-api-key", key)
+                    .set("anthropic-version", "2023-06-01"),
+                body,
+            )?
+        }
+        ApiProvider::DeepSeek | ApiProvider::OpenAi | ApiProvider::Nemotron | ApiProvider::Grok => {
+            let url = match config.provider {
+                ApiProvider::DeepSeek => "https://api.deepseek.com/chat/completions",
+                ApiProvider::OpenAi => "https://api.openai.com/v1/chat/completions",
+                ApiProvider::Nemotron => "https://integrate.api.nvidia.com/v1/chat/completions",
+                ApiProvider::Grok => "https://api.x.ai/v1/chat/completions",
+                _ => unreachable!(),
+            };
+            let body = json!({
+                "model": config.model,
+                "max_tokens": max_tokens,
+                "messages": [
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": user }
+                ]
+            });
+            post_json(
+                agent
+                    .post(url)
+                    .set("Authorization", &format!("Bearer {key}")),
+                body,
+            )?
+        }
+    };
+
+    extract_text(config.provider, &resp_json)
+}
+
+fn post_json(req: ureq::Request, body: Value) -> Result<Value, InferenceError> {
+    let resp = req
+        .send_json(body)
+        .map_err(|e| InferenceError::WorkerError {
+            code: "api_http_error".to_string(),
+            message: e.to_string(),
+        })?;
+    resp.into_json::<Value>()
+        .map_err(|e| InferenceError::Protocol(format!("Invalid API JSON: {e}")))
+}
+
+fn extract_text(provider: ApiProvider, v: &Value) -> Result<String, InferenceError> {
+    let text = match provider {
+        ApiProvider::Gemini => v["candidates"][0]["content"]["parts"][0]["text"].as_str(),
+        ApiProvider::Claude => v["content"][0]["text"].as_str(),
+        ApiProvider::DeepSeek | ApiProvider::OpenAi | ApiProvider::Nemotron | ApiProvider::Grok => {
+            v["choices"][0]["message"]["content"].as_str()
+        }
+    };
+    text.map(|s| s.trim().to_string())
+        .ok_or_else(|| InferenceError::Protocol("API response missing generated text".to_string()))
+}
