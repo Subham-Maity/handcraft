@@ -188,6 +188,19 @@ fn main() -> ExitCode {
         }
     };
 
+    // Without a usable OpenGL 3 driver (virtual machines, remote desktops, build servers)
+    // draw with the software renderer instead of failing to start.
+    if !handcraft_os::shell::opengl_usable() {
+        tracing::warn!("no usable OpenGL driver; using the software renderer");
+        let selected = slint::BackendSelector::new()
+            .backend_name("winit".into())
+            .renderer_name("software".into())
+            .select();
+        if let Err(err) = selected {
+            tracing::warn!(error = %err, "could not select the software renderer");
+        }
+    }
+
     let window = match MainWindow::new() {
         Ok(win) => win,
         Err(err) => {

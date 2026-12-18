@@ -80,3 +80,15 @@ pub fn work_area_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
         None
     }
 }
+
+/// `false` when the machine has no usable OpenGL 3 driver (the UI should use software drawing).
+pub fn opengl_usable() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::shell::opengl_usable()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
+    }
+}

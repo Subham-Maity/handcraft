@@ -15,7 +15,7 @@ handcraft-os = { path = "../os" }
 fs4.workspace = true
 global-hotkey.workspace = true
 rfd.workspace = true
-slint = { workspace = true, features = ["compat-1-18", "std", "backend-winit", "system-tray", "unstable-winit-030"] }
+slint = { workspace = true, features = ["compat-1-18", "std", "backend-winit", "renderer-software", "system-tray", "unstable-winit-030"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

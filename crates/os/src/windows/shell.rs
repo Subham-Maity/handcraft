@@ -143,3 +143,74 @@ pub fn play_wav(wav: Arc<Vec<u8>>) {
     }
     *guard = Some(wav);
 }
+
+/// `true` when the machine has an OpenGL 3 or newer driver that the UI renderer can use.
+///
+/// Virtual machines, remote desktops and some build servers only have Microsoft's OpenGL 1.1
+/// fallback; the app then draws with the software renderer instead of failing to start.
+pub fn opengl_usable() -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+    use windows_sys::Win32::Graphics::OpenGL::{
+        ChoosePixelFormat, GL_VERSION, PFD_DRAW_TO_WINDOW, PFD_MAIN_PLANE, PFD_SUPPORT_OPENGL,
+        PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR, SetPixelFormat, glGetString, wglCreateContext,
+        wglDeleteContext, wglMakeCurrent,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    // SAFETY: a throwaway hidden window and GL context are created, queried and destroyed here;
+    // every handle is checked before use and released on every path.
+    unsafe {
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            0,
+            0,
+            0,
+            1,
+            1,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            return true;
+        }
+        let dc = GetDC(hwnd);
+        let mut ok = false;
+        if !dc.is_null() {
+            let mut pfd: PIXELFORMATDESCRIPTOR = std::mem::zeroed();
+            pfd.nSize = std::mem::size_of::<PIXELFORMATDESCRIPTOR>() as u16;
+            pfd.nVersion = 1;
+            pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL;
+            pfd.iPixelType = PFD_TYPE_RGBA;
+            pfd.cColorBits = 32;
+            pfd.iLayerType = PFD_MAIN_PLANE as u8;
+            let format = ChoosePixelFormat(dc, &pfd);
+            if format != 0 && SetPixelFormat(dc, format, &pfd) != 0 {
+                let ctx = wglCreateContext(dc);
+                if !ctx.is_null() {
+                    if wglMakeCurrent(dc, ctx) != 0 {
+                        let ptr = glGetString(GL_VERSION);
+                        if !ptr.is_null() {
+                            let text = std::ffi::CStr::from_ptr(ptr.cast()).to_string_lossy();
+                            let major = text
+                                .split(|c: char| !c.is_ascii_digit())
+                                .find(|s| !s.is_empty())
+                                .and_then(|s| s.parse::<u32>().ok())
+                                .unwrap_or(0);
+                            ok = major >= 3;
+                        }
+                        wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut());
+                    }
+                    wglDeleteContext(ctx);
+                }
+            }
+            ReleaseDC(hwnd, dc);
+        }
+        DestroyWindow(hwnd);
+        ok
+    }
+}

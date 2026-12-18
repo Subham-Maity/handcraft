@@ -42,7 +42,15 @@ function Assert-Starts([string]$root) {
     Start-Sleep -Seconds 6
     $alive = -not $proc.HasExited
     if ($alive) { Stop-Process -Id $proc.Id -Force }
-    if (-not $alive) { throw "The app exited within 6 seconds of starting." }
+    if (-not $alive) {
+        # Show why, so a failure on a build server can be read from the job log.
+        Write-Host "The app exited with code $($proc.ExitCode). Its log follows."
+        Get-ChildItem (Join-Path $data "logs") -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "--- $($_.Name)"
+            Get-Content $_.FullName | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+        }
+        throw "The app exited within 6 seconds of starting."
+    }
 }
 
 try {
