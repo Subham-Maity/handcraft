@@ -25,9 +25,9 @@ use super::input::{
     send_ctrl_a, send_ctrl_c, send_ctrl_v, send_ctrl_z, wait_for_modifiers_release,
 };
 use super::uia::{
-    UiaFocusInfo, focused_runtime_id_matches, init_uiautomation, inspect_focused,
-    select_in_document, select_in_paragraph, snapshot_document_with_scope, snapshot_paragraph,
-    word_rects as uia_word_rects,
+    UiaFocusInfo, focus_rect as uia_focus_rect, focused_runtime_id_matches, init_uiautomation,
+    inspect_focused, select_in_document, select_in_paragraph, snapshot_document_with_scope,
+    snapshot_paragraph, word_rects as uia_word_rects,
 };
 
 const DEFAULT_PASTE_SETTLE: Duration = Duration::from_millis(150);
@@ -62,6 +62,9 @@ enum BridgeJob {
     WordRects {
         ranges: Vec<(usize, usize)>,
         reply: mpsc::Sender<Result<Vec<ScreenRect>, BridgeError>>,
+    },
+    FocusRect {
+        reply: mpsc::Sender<Option<ScreenRect>>,
     },
 }
 
@@ -196,6 +199,14 @@ impl TextBridge for WindowsTextBridge {
             .map_err(|_| BridgeError::Timeout("reading word rectangles"))?
     }
 
+    fn focus_rect(&self) -> Option<ScreenRect> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(BridgeJob::FocusRect { reply: reply_tx })
+            .ok()?;
+        reply_rx.recv_timeout(UIA_CALL_TIMEOUT).ok().flatten()
+    }
+
     fn copy_to_clipboard(&self, text: &str) -> Result<(), BridgeError> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
@@ -265,6 +276,10 @@ fn bridge_thread_loop(
             }
             BridgeJob::WordRects { ranges, reply } => {
                 let res = uia_word_rects(&uia, &ranges);
+                let _ = reply.send(res);
+            }
+            BridgeJob::FocusRect { reply } => {
+                let res = uia_focus_rect(&uia);
                 let _ = reply.send(res);
             }
             BridgeJob::Snapshot { reply } => {

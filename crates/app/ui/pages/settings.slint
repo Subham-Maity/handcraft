@@ -1,6 +1,7 @@
 import { CheckBox, ComboBox, LineEdit, Button, Slider, ScrollView } from "std-widgets.slint";
 import { Palette, Type, Space } from "../theme.slint";
 import { StoneButton } from "../components/buttons.slint";
+import { FeedbackIndicator } from "../components/feedback/indicator.slint";
 
 export component SettingsPage inherits Rectangle {
     in-out property <bool> run-on-startup: false;
@@ -17,6 +18,13 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> auto-enabled: true;
     in-out property <float> auto-pause-sec: 5.0;
     in-out property <bool> underline-spelling: true;
+    in-out property <bool> typing-anim-enabled: true;
+    in-out property <int> typing-style: 0;
+    in-out property <float> typing-opacity: 70;
+    in-out property <int> loading-style: 0;
+    in-out property <float> loading-opacity: 100;
+    in-out property <bool> preview-changes: true;
+    in-out property <float> preview-ms: 400;
     in-out property <bool> api-auto-opt-in: false;
     in-out property <bool> api-all-apps: false;
     in-out property <string> api-allowed-apps: "";
@@ -234,25 +242,6 @@ export component SettingsPage inherits Rectangle {
                     toggled => { root.dirty = true; }
                 }
 
-                HorizontalLayout {
-                    spacing: Space.s8;
-                    Text {
-                        text: "Fix after I stop typing for: " + (Math.round(root.auto-pause-sec * 2) / 2) + " s";
-                        font-family: Palette.font-ui;
-                        font-size: Type.caption;
-                        color: Palette.ink-2;
-                        vertical-alignment: center;
-                    }
-                    Slider {
-                        minimum: 1.5;
-                        maximum: 10.0;
-                        step: 0.5;
-                        enabled: root.auto-enabled;
-                        value <=> root.auto-pause-sec;
-                        released(v) => { root.dirty = true; }
-                    }
-                }
-
                 CheckBox {
                     text: "Let auto mode send sentences to my API provider";
                     enabled: root.api-connected;
@@ -306,6 +295,171 @@ export component SettingsPage inherits Rectangle {
                     font-size: Type.caption;
                     color: Palette.ink-2;
                     wrap: word-wrap;
+                }
+            }
+        }
+
+        // Feedback section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "Feedback";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                CheckBox {
+                    text: "Show typing animation";
+                    checked <=> root.typing-anim-enabled;
+                    toggled => { root.dirty = true; }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Typing animation";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        model: ["Plasma wave", "Neon spectrum", "Holo scanline", "Particle stream", "DNA helix", "Glitch bars", "Energy ribbon", "Pulse grid", "Nebula wave", "Cyber sparks"];
+                        current-index <=> root.typing-style;
+                        selected(v) => { root.dirty = true; }
+                    }
+                    Rectangle {
+                        width: 120px;
+                        height: 28px;
+                        border-radius: Palette.r-sm;
+                        background: Palette.stone-900;
+                        FeedbackIndicator {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            mode: "typing";
+                            typing-style: root.typing-style;
+                            typing-opacity: root.typing-opacity / 100.0;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Typing animation opacity: " + Math.round(root.typing-opacity) + "%";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 10;
+                        maximum: 100;
+                        enabled: root.typing-anim-enabled;
+                        value <=> root.typing-opacity;
+                        released(v) => { root.dirty = true; }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Loading animation";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        model: ["Reactor core", "Quantum orbit", "Hyper-sweep bar", "Holo scanner", "Neon heartbeat", "Aurora flow", "Hex charge", "Warp tunnel", "Prism vortex", "Starlight ring"];
+                        current-index <=> root.loading-style;
+                        selected(v) => { root.dirty = true; }
+                    }
+                    Rectangle {
+                        width: 120px;
+                        height: 28px;
+                        border-radius: Palette.r-sm;
+                        background: Palette.stone-900;
+                        FeedbackIndicator {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            mode: "loading";
+                            preview-loop: true;
+                            loading-style: root.loading-style;
+                            loading-opacity: root.loading-opacity / 100.0;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Loading animation opacity: " + Math.round(root.loading-opacity) + "%";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 30;
+                        maximum: 100;
+                        value <=> root.loading-opacity;
+                        released(v) => { root.dirty = true; }
+                    }
+                }
+
+                CheckBox {
+                    text: "Show what will change before fixing";
+                    checked <=> root.preview-changes;
+                    toggled => { root.dirty = true; }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Preview time: " + Math.round(root.preview-ms) + " ms";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 0;
+                        maximum: 1500;
+                        step: 100;
+                        enabled: root.preview-changes;
+                        value <=> root.preview-ms;
+                        released(v) => { root.dirty = true; }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Fix after I stop typing for: " + (Math.round(root.auto-pause-sec * 2) / 2) + " s";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 1.5;
+                        maximum: 10.0;
+                        step: 0.5;
+                        enabled: root.auto-enabled;
+                        value <=> root.auto-pause-sec;
+                        released(v) => { root.dirty = true; }
+                    }
                 }
             }
         }

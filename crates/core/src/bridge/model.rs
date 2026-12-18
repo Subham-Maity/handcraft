@@ -169,4 +169,9 @@ pub trait TextBridge: Send + Sync {
         let _ = ranges;
         Ok(vec![])
     }
+
+    /// Bounding rectangle of the currently focused text control without reading text.
+    fn focus_rect(&self) -> Option<ScreenRect> {
+        None
+    }
 }

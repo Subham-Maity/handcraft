@@ -43,6 +43,76 @@ pub fn changed_words(a: &str, b: &str) -> usize {
     aw.len().max(bw.len()) - dp[aw.len()][bw.len()]
 }
 
+fn word_utf16_tokens(text: &str) -> Vec<(&str, usize, usize)> {
+    let mut out = Vec::new();
+    let mut utf16 = 0usize;
+    let mut start_byte = None;
+    let mut start_utf16 = 0usize;
+    for (idx, c) in text.char_indices() {
+        if c.is_whitespace() {
+            if let Some(sb) = start_byte.take() {
+                out.push((&text[sb..idx], start_utf16, utf16));
+            }
+        } else if start_byte.is_none() {
+            start_byte = Some(idx);
+            start_utf16 = utf16;
+        }
+        utf16 += c.len_utf16();
+    }
+    if let Some(sb) = start_byte {
+        out.push((&text[sb..], start_utf16, utf16));
+    }
+    out
+}
+
+/// Half-open UTF-16 range `(start, end)`.
+pub type Utf16Range = (usize, usize);
+
+/// Returns `(orig_ranges_utf16, fixed_ranges_utf16)` for words that differ between `original`
+/// and `fixed` using the same word-level LCS as [`changed_words`].
+pub fn changed_word_ranges(original: &str, fixed: &str) -> (Vec<Utf16Range>, Vec<Utf16Range>) {
+    let aw = word_utf16_tokens(original);
+    let bw = word_utf16_tokens(fixed);
+    let mut dp = vec![vec![0usize; bw.len() + 1]; aw.len() + 1];
+    for i in 1..=aw.len() {
+        for j in 1..=bw.len() {
+            dp[i][j] = if aw[i - 1].0 == bw[j - 1].0 {
+                dp[i - 1][j - 1] + 1
+            } else {
+                dp[i - 1][j].max(dp[i][j - 1])
+            };
+        }
+    }
+    let mut orig_matched = vec![false; aw.len()];
+    let mut fixed_matched = vec![false; bw.len()];
+    let (mut i, mut j) = (aw.len(), bw.len());
+    while i > 0 && j > 0 {
+        if aw[i - 1].0 == bw[j - 1].0 {
+            orig_matched[i - 1] = true;
+            fixed_matched[j - 1] = true;
+            i -= 1;
+            j -= 1;
+        } else if dp[i - 1][j] >= dp[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    let orig_ranges = aw
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !orig_matched[*idx])
+        .map(|(_, &(_, s, e))| (s, e))
+        .collect();
+    let fixed_ranges = bw
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !fixed_matched[*idx])
+        .map(|(_, &(_, s, e))| (s, e))
+        .collect();
+    (orig_ranges, fixed_ranges)
+}
+
 /// Compares the original text with the engine's result.
 pub fn decide(original: &str, fixed: &str) -> AutoDecision {
     let original = original.trim();
@@ -136,5 +206,13 @@ mod tests {
             decide(orig, fixed),
             AutoDecision::Apply { changed_words: 10 }
         );
+    }
+
+    #[test]
+    fn changed_word_ranges_returns_differing_utf16_spans() {
+        let (orig, fixed) =
+            changed_word_ranges("i recieved your mesage", "I received your message");
+        assert_eq!(orig, vec![(0, 1), (2, 10), (16, 22)]);
+        assert_eq!(fixed, vec![(0, 1), (2, 10), (16, 23)]);
     }
 }

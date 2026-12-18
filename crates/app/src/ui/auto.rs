@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use handcraft_core::assist::AssistService;
+use handcraft_core::autofix::controller::VisualCue;
 use handcraft_core::autofix::pause::{self, SHORT_PAUSE};
 use handcraft_core::autofix::{
     AutoDeps, AutoFixController, AutoStatus, PauseDetector, PauseEvent,
     find_misspellings_with_caret,
 };
+use handcraft_core::bridge::ScreenRect;
 use handcraft_core::inference::{EngineStatus, RuntimeParams};
 use handcraft_core::prefs::Prefs;
 use handcraft_core::sound::Cue;
@@ -45,6 +47,7 @@ pub fn publish_prefs(state: &AppState) {
         handcraft_core::engine_config::Readiness::Api { provider } => (*provider).to_string(),
         _ => String::new(),
     };
+    underline::post_prefs(&prefs);
     pill::post_prefs(
         prefs,
         readiness.is_cloud(),
@@ -84,8 +87,23 @@ pub fn start(state: Arc<AppState>) {
                     refresh_underlines(state_refresh).await;
                 });
             }
+            if !matches!(status, AutoStatus::Checking | AutoStatus::WakingUp) {
+                underline::post_indicator(None, "none", 0.0);
+            }
             pill::post_status(status, anchor);
         }),
+        visual: Some(Arc::new(|cue| match cue {
+            VisualCue::Preview { anchor, rects } => {
+                let typed = rects
+                    .into_iter()
+                    .map(|(r, is_spell)| (r, if is_spell { "spell" } else { "grammar" }))
+                    .collect();
+                underline::post_typed_underlines(anchor, typed);
+            }
+            VisualCue::FlashGreen { anchor, rects } => {
+                underline::post_green_flash(anchor, rects);
+            }
+        })),
     };
     let controller = AutoFixController::new(deps);
     // Intentionally ignore: a second start keeps the first controller.
@@ -114,6 +132,8 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
     let mut detector = PauseDetector::default();
     let mut typing = false;
     let mut autooff_shown = false;
+    let mut cached_focus_rect: Option<ScreenRect> = None;
+    let mut last_focus_probe = Instant::now() - Duration::from_secs(10);
     loop {
         let prefs = state.prefs_now();
         let enabled = prefs.auto_enabled;
@@ -130,6 +150,7 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
             if typing {
                 typing = false;
                 pill::post_typing(false);
+                underline::post_indicator(None, "none", 0.0);
             }
             if idle < SHORT_PAUSE.as_millis() as u64 && !autooff_shown {
                 autooff_shown = true;
@@ -154,6 +175,17 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
             PauseEvent::Active => {
                 controller.on_activity();
                 underline::post_hide();
+                if last_focus_probe.elapsed() >= Duration::from_millis(500) {
+                    last_focus_probe = Instant::now();
+                    let bridge = Arc::clone(&state.bridge);
+                    if let Ok(rect) = tokio::task::spawn_blocking(move || bridge.focus_rect()).await
+                    {
+                        cached_focus_rect = rect;
+                    }
+                }
+                if prefs.typing_anim_enabled {
+                    underline::post_indicator(cached_focus_rect, "typing", 0.0);
+                }
                 if !typing {
                     typing = true;
                     pill::post_typing(true);
@@ -162,19 +194,28 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
             PauseEvent::ShortPause => {
                 typing = false;
                 pill::post_typing(false);
-                pill::post_countdown(pause::progress(idle_dur, long_pause));
+                let prog = pause::progress(idle_dur, long_pause);
+                pill::post_countdown(prog);
+                underline::post_indicator(cached_focus_rect, "loading", prog);
                 let s = Arc::clone(&state);
                 tokio::spawn(async move { refresh_underlines(s).await });
+            }
+            PauseEvent::Prepare => {
+                let c = Arc::clone(&controller);
+                tokio::spawn(async move { c.prepare().await });
             }
             PauseEvent::Paused => {
                 typing = false;
                 pill::post_typing(false);
+                underline::post_indicator(cached_focus_rect, "loading", 1.0);
                 let c = Arc::clone(&controller);
                 tokio::spawn(async move { c.on_pause().await });
             }
             PauseEvent::Quiet => {
                 if detector.is_pending() && idle_dur >= SHORT_PAUSE && idle_dur < long_pause {
-                    pill::post_countdown(pause::progress(idle_dur, long_pause));
+                    let prog = pause::progress(idle_dur, long_pause);
+                    pill::post_countdown(prog);
+                    underline::post_indicator(cached_focus_rect, "loading", prog);
                 }
             }
         }
@@ -296,6 +337,13 @@ pub fn push_prefs(weak: &Weak<MainWindow>, prefs: &Prefs) {
             win.set_auto_enabled(prefs.auto_enabled);
             win.set_auto_pause_sec(prefs.auto_pause_ms as f32 / 1000.0);
             win.set_underline_spelling(prefs.underline_spelling);
+            win.set_typing_anim_enabled(prefs.typing_anim_enabled);
+            win.set_typing_style(i32::from(prefs.typing_style));
+            win.set_typing_opacity(f32::from(prefs.typing_opacity));
+            win.set_loading_style(i32::from(prefs.loading_style));
+            win.set_loading_opacity(f32::from(prefs.loading_opacity));
+            win.set_preview_changes(prefs.preview_changes);
+            win.set_preview_ms(f32::from(prefs.preview_ms));
             win.set_api_auto_opt_in(prefs.api_auto_opt_in);
             win.set_api_all_apps(prefs.rules.api_all_apps);
             win.set_api_allowed_apps(prefs.rules.api_allowed.join(", ").into());
@@ -317,6 +365,13 @@ pub fn prefs_from_window(win: &MainWindow, current: &Prefs) -> Prefs {
         .round()
         .clamp(1_500.0, 10_000.0) as u32;
     p.underline_spelling = win.get_underline_spelling();
+    p.typing_anim_enabled = win.get_typing_anim_enabled();
+    p.typing_style = win.get_typing_style().clamp(0, 11) as u8;
+    p.typing_opacity = win.get_typing_opacity().clamp(10.0, 100.0).round() as u8;
+    p.loading_style = win.get_loading_style().clamp(0, 11) as u8;
+    p.loading_opacity = win.get_loading_opacity().clamp(30.0, 100.0).round() as u8;
+    p.preview_changes = win.get_preview_changes();
+    p.preview_ms = win.get_preview_ms().clamp(0.0, 1500.0).round() as u16;
     p.api_auto_opt_in = win.get_api_auto_opt_in();
     p.rules.api_all_apps = win.get_api_all_apps();
     p.rules.api_allowed = AppRules::parse_list(win.get_api_allowed_apps().as_str());

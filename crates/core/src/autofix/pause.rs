@@ -10,6 +10,9 @@ pub const DEFAULT_PAUSE: Duration = Duration::from_millis(750);
 /// Short pause after typing stops (used to refresh local spelling underlines).
 pub const SHORT_PAUSE: Duration = Duration::from_millis(700);
 
+/// Prepare pause after typing stops (starts the fix request quietly in the background).
+pub const PREPARE_PAUSE: Duration = Duration::from_millis(1_500);
+
 /// Shorter pause when the text just before the caret ends a sentence.
 pub const SENTENCE_END_PAUSE: Duration = Duration::from_millis(450);
 
@@ -20,16 +23,19 @@ pub enum PauseEvent {
     Active,
     /// Input stopped for [`SHORT_PAUSE`]: refresh local underlines (fires once per burst).
     ShortPause,
+    /// Input stopped for [`PREPARE_PAUSE`]: start the fix request quietly in the background.
+    Prepare,
     /// Input stopped for long enough: check the text now (fires once per burst).
     Paused,
     /// Nothing has happened and nothing is pending.
     Quiet,
 }
 
-/// Fires [`PauseEvent::ShortPause`] and [`PauseEvent::Paused`] once each after a burst of input.
+/// Fires [`PauseEvent::ShortPause`], [`PauseEvent::Prepare`], and [`PauseEvent::Paused`] once each after a burst of input.
 #[derive(Debug, Default)]
 pub struct PauseDetector {
     short_pending: bool,
+    prepare_pending: bool,
     long_pending: bool,
 }
 
@@ -39,6 +45,7 @@ impl PauseDetector {
         let long = long.max(SHORT_PAUSE);
         if idle < SHORT_PAUSE {
             self.short_pending = true;
+            self.prepare_pending = long > PREPARE_PAUSE;
             self.long_pending = true;
             return PauseEvent::Active;
         }
@@ -47,10 +54,15 @@ impl PauseDetector {
                 self.short_pending = false;
                 return PauseEvent::ShortPause;
             }
+            if self.prepare_pending && idle >= PREPARE_PAUSE {
+                self.prepare_pending = false;
+                return PauseEvent::Prepare;
+            }
             return PauseEvent::Quiet;
         }
         if self.long_pending {
             self.short_pending = false;
+            self.prepare_pending = false;
             self.long_pending = false;
             return PauseEvent::Paused;
         }
@@ -114,6 +126,10 @@ mod tests {
         );
         assert_eq!(
             d.observe(Duration::from_millis(2_000), long),
+            PauseEvent::Prepare
+        );
+        assert_eq!(
+            d.observe(Duration::from_millis(3_000), long),
             PauseEvent::Quiet
         );
         assert!(d.is_pending());

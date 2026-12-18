@@ -8,6 +8,13 @@ use crate::settings::{SettingsError, SettingsStore};
 const K_AUTO: &str = "auto.enabled";
 const K_AUTO_PAUSE_MS: &str = "auto.pause_ms";
 const K_UNDERLINE_SPELLING: &str = "auto.underline_spelling";
+const K_TYPING_ANIM_ENABLED: &str = "feedback.typing_anim_enabled";
+const K_TYPING_STYLE: &str = "feedback.typing_style";
+const K_TYPING_OPACITY: &str = "feedback.typing_opacity";
+const K_LOADING_STYLE: &str = "feedback.loading_style";
+const K_LOADING_OPACITY: &str = "feedback.loading_opacity";
+const K_PREVIEW_CHANGES: &str = "feedback.preview_changes";
+const K_PREVIEW_MS: &str = "feedback.preview_ms";
 const K_API_OPT_IN: &str = "auto.api_opt_in";
 const K_API_ALL: &str = "auto.api_all_apps";
 const K_API_ALLOWED: &str = "auto.api_allowed";
@@ -86,6 +93,20 @@ pub struct Prefs {
     pub auto_pause_ms: u32,
     /// Show local red underlines for misspelled words.
     pub underline_spelling: bool,
+    /// Show animated indicator while typing.
+    pub typing_anim_enabled: bool,
+    /// Selected typing animation style index (0..=11).
+    pub typing_style: u8,
+    /// Typing animation opacity percent (10..=100).
+    pub typing_opacity: u8,
+    /// Selected loading animation style index (0..=11).
+    pub loading_style: u8,
+    /// Loading animation opacity percent (30..=100).
+    pub loading_opacity: u8,
+    /// Preview changed words before applying an auto-fix.
+    pub preview_changes: bool,
+    /// Preview duration in milliseconds (0..=1500).
+    pub preview_ms: u16,
     /// The person agreed that auto mode may send sentences to their API provider.
     pub api_auto_opt_in: bool,
     /// Per-app rules.
@@ -108,6 +129,13 @@ impl Default for Prefs {
             auto_enabled: true,
             auto_pause_ms: DEFAULT_AUTO_PAUSE_MS,
             underline_spelling: true,
+            typing_anim_enabled: true,
+            typing_style: 0,
+            typing_opacity: 70,
+            loading_style: 0,
+            loading_opacity: 100,
+            preview_changes: true,
+            preview_ms: 400,
             api_auto_opt_in: false,
             rules: AppRules::default(),
             sound_enabled: true,
@@ -156,6 +184,36 @@ impl PrefsStore {
                 self.settings.get(K_UNDERLINE_SPELLING)?,
                 d.underline_spelling,
             ),
+            typing_anim_enabled: parse_bool(
+                self.settings.get(K_TYPING_ANIM_ENABLED)?,
+                d.typing_anim_enabled,
+            ),
+            typing_style: self
+                .settings
+                .get(K_TYPING_STYLE)?
+                .and_then(|v| v.parse::<u8>().ok())
+                .map_or(d.typing_style, |v| if v <= 11 { v } else { 0 }),
+            typing_opacity: self
+                .settings
+                .get(K_TYPING_OPACITY)?
+                .and_then(|v| v.parse::<u8>().ok())
+                .map_or(d.typing_opacity, |v| v.clamp(10, 100)),
+            loading_style: self
+                .settings
+                .get(K_LOADING_STYLE)?
+                .and_then(|v| v.parse::<u8>().ok())
+                .map_or(d.loading_style, |v| if v <= 11 { v } else { 0 }),
+            loading_opacity: self
+                .settings
+                .get(K_LOADING_OPACITY)?
+                .and_then(|v| v.parse::<u8>().ok())
+                .map_or(d.loading_opacity, |v| v.clamp(30, 100)),
+            preview_changes: parse_bool(self.settings.get(K_PREVIEW_CHANGES)?, d.preview_changes),
+            preview_ms: self
+                .settings
+                .get(K_PREVIEW_MS)?
+                .and_then(|v| v.parse::<u16>().ok())
+                .map_or(d.preview_ms, |v| v.min(1_500)),
             api_auto_opt_in: parse_bool(self.settings.get(K_API_OPT_IN)?, d.api_auto_opt_in),
             rules: AppRules {
                 blocked: AppRules::parse_list(&self.settings.get(K_BLOCKED)?.unwrap_or_default()),
@@ -185,6 +243,38 @@ impl PrefsStore {
         )?;
         self.settings
             .set(K_UNDERLINE_SPELLING, bool_str(p.underline_spelling))?;
+        self.settings
+            .set(K_TYPING_ANIM_ENABLED, bool_str(p.typing_anim_enabled))?;
+        self.settings.set(
+            K_TYPING_STYLE,
+            &(if p.typing_style <= 11 {
+                p.typing_style
+            } else {
+                0
+            })
+            .to_string(),
+        )?;
+        self.settings.set(
+            K_TYPING_OPACITY,
+            &p.typing_opacity.clamp(10, 100).to_string(),
+        )?;
+        self.settings.set(
+            K_LOADING_STYLE,
+            &(if p.loading_style <= 11 {
+                p.loading_style
+            } else {
+                0
+            })
+            .to_string(),
+        )?;
+        self.settings.set(
+            K_LOADING_OPACITY,
+            &p.loading_opacity.clamp(30, 100).to_string(),
+        )?;
+        self.settings
+            .set(K_PREVIEW_CHANGES, bool_str(p.preview_changes))?;
+        self.settings
+            .set(K_PREVIEW_MS, &p.preview_ms.min(1_500).to_string())?;
         self.settings
             .set(K_API_OPT_IN, bool_str(p.api_auto_opt_in))?;
         self.settings

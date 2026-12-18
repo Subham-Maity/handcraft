@@ -1,4 +1,5 @@
 import { Palette, Type, Space, Motion } from "theme.slint";
+import { FeedbackIndicator } from "components/feedback/indicator.slint";
 
 export struct PopupSuggestion {
     text: string,
@@ -89,6 +90,9 @@ export component PopupWindow inherits Window {
     in property <string> model-name: "";
     in property <string> status-text: "";
     in property <string> error-message: "";
+    in property <int> loading-style: 0;
+    in property <float> loading-opacity: 1.0;
+    in property <bool> reduced-motion: false;
 
     callback close-requested();
     callback drag-moved(length, length);
@@ -313,6 +317,25 @@ export component PopupWindow inherits Window {
                 }
 
                 // Loading-model indicator
+                if root.popup-state == "working": Rectangle {
+                    background: Palette.stone-800;
+                    border-color: Palette.stone-700;
+                    border-width: 1px;
+                    border-radius: Palette.r-sm;
+
+                    HorizontalLayout {
+                        padding: Space.s8;
+                        alignment: center;
+                        FeedbackIndicator {
+                            mode: "loading";
+                            preview-loop: true;
+                            loading-style: root.loading-style;
+                            loading-opacity: root.loading-opacity;
+                            reduced-motion: root.reduced-motion;
+                        }
+                    }
+                }
+
                 if root.popup-state == "loading-model": Rectangle {
                     background: Palette.stone-800;
                     border-color: Palette.stone-700;

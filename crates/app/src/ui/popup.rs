@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 
 use crate::bootstrap::state::{ActivePopupSession, AppState};
 use crate::ui::toast::{ToastKind, show_toast};
+use crate::ui::{pill, underline};
 use crate::{MainWindow, PopupSuggestion, PopupWindow};
 
 /// Delay before warming the cache index on `--tray` startup.
@@ -248,6 +249,7 @@ pub fn apply_popup_state(window: &PopupWindow, state: &PopupState) {
     window.set_improve_prompt_enabled(state.improve_prompt_enabled);
     window.set_show_more_button(state.show_more_button);
     window.set_more_enabled(state.more_enabled);
+    window.set_reduced_motion(handcraft_os::shell::prefers_reduced_motion());
 }
 
 /// Warms the SQLite cache index on startup (with a 15 s delay when `--tray` is used).
@@ -363,6 +365,17 @@ pub async fn handle_hotkey_pressed(state: Arc<AppState>, popup_weak: Weak<PopupW
             format!("Select up to {LLM_MAX_INPUT_CHARS} characters for AI suggestions");
     }
     view.sync_more_button(over_llm_limit);
+
+    let prefs_popup = state.prefs_now();
+    let loading_style = i32::from(prefs_popup.loading_style);
+    let loading_opacity = f32::from(prefs_popup.loading_opacity) / 100.0;
+    let weak_style = popup_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak_style.upgrade() {
+            win.set_loading_style(loading_style);
+            win.set_loading_opacity(loading_opacity);
+        }
+    });
 
     let request = AssistRequest {
         action: Action::Fix,
@@ -643,6 +656,16 @@ async fn stream_assist_events(
     let mut v = initial_view;
     let mut first_token_logged = false;
 
+    if matches!(v.status, PopupStatus::Working) {
+        let anchor = state
+            .popup_session
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().and_then(|s| s.captured.anchor));
+        underline::post_prefs(&state.prefs_now());
+        underline::post_indicator(anchor, "loading", 1.0);
+    }
+
     while let Some(event) = rx.recv().await {
         {
             let guard = match state.popup_session.lock() {
@@ -779,6 +802,7 @@ async fn stream_assist_events(
                 {
                     session.request_id = None;
                 }
+                underline::post_indicator(None, "none", 0.0);
             }
             AssistEvent::Error(msg) => {
                 if !state.readiness().is_ready() {
@@ -811,7 +835,7 @@ pub async fn handle_use_suggestion(
     cancel_active_request(&state);
     hide_popup(&popup_weak);
 
-    let (target, replacement) = {
+    let (target, original, anchor, replacement) = {
         let guard = match state.popup_session.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -830,13 +854,23 @@ pub async fn handle_use_suggestion(
         if text.is_empty() {
             return;
         }
-        (session.captured.target.clone(), text)
+        (
+            session.captured.target.clone(),
+            session.captured.text.expose().to_string(),
+            session.captured.anchor,
+            text,
+        )
     };
 
+    let words = handcraft_core::autofix::changed_words(&original, &replacement).max(1);
     let bridge = Arc::clone(&state.bridge);
-    let res = tokio::task::spawn_blocking(move || bridge.replace(&target, &replacement)).await;
+    let replacement_for_bridge = replacement.clone();
+    let res =
+        tokio::task::spawn_blocking(move || bridge.replace(&target, &replacement_for_bridge)).await;
     match res {
-        Ok(Ok(ReplaceOutcome::Replaced)) => {}
+        Ok(Ok(ReplaceOutcome::Replaced)) => {
+            pill::post_status(handcraft_core::autofix::AutoStatus::Fixed { words }, anchor);
+        }
         Ok(Ok(ReplaceOutcome::CopiedToClipboard { .. })) => {
             show_toast(&main_weak, "Copied to clipboard", ToastKind::Info);
         }

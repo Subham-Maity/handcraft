@@ -31,6 +31,13 @@ export component MainWindow inherits Window {
     in-out property <bool> auto-enabled: true;
     in-out property <float> auto-pause-sec: 5.0;
     in-out property <bool> underline-spelling: true;
+    in-out property <bool> typing-anim-enabled: true;
+    in-out property <int> typing-style: 0;
+    in-out property <float> typing-opacity: 70;
+    in-out property <int> loading-style: 0;
+    in-out property <float> loading-opacity: 100;
+    in-out property <bool> preview-changes: true;
+    in-out property <float> preview-ms: 400;
     in-out property <bool> api-auto-opt-in: false;
     in-out property <bool> api-all-apps: false;
     in-out property <string> api-allowed-apps: "";
@@ -184,6 +191,13 @@ export component MainWindow inherits Window {
             auto-enabled <=> root.auto-enabled;
             auto-pause-sec <=> root.auto-pause-sec;
             underline-spelling <=> root.underline-spelling;
+            typing-anim-enabled <=> root.typing-anim-enabled;
+            typing-style <=> root.typing-style;
+            typing-opacity <=> root.typing-opacity;
+            loading-style <=> root.loading-style;
+            loading-opacity <=> root.loading-opacity;
+            preview-changes <=> root.preview-changes;
+            preview-ms <=> root.preview-ms;
             api-auto-opt-in <=> root.api-auto-opt-in;
             api-all-apps <=> root.api-all-apps;
             api-allowed-apps <=> root.api-allowed-apps;

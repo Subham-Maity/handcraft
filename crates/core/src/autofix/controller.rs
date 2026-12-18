@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::action::{Action, AssistRequest};
 use crate::assist::{AssistEvent, AssistRequestId, AssistService};
@@ -26,7 +26,7 @@ use crate::text::UserText;
 use super::limiter::{Backoff, RateLimiter};
 use super::rules::{AutoStatus, Refusal};
 use super::sentence::{SentenceError, SentenceSpan, diff_middle, slice_utf16, whole_text_span};
-use super::trust::{AutoDecision, decide};
+use super::trust::{AutoDecision, changed_word_ranges, decide};
 
 /// Longest time one auto request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
@@ -36,6 +36,25 @@ const SEEN_CAPACITY: usize = 32;
 
 /// Receives status changes (and where they happened on screen).
 pub type StatusSink = Arc<dyn Fn(AutoStatus, Option<ScreenRect>) + Send + Sync>;
+
+/// Visual feedback cue emitted during step 5 (preview) and step 6 (green flash).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VisualCue {
+    /// Preview changed words before applying (`bool` = true for spelling, false for grammar).
+    Preview {
+        /// Focused control rectangle.
+        anchor: ScreenRect,
+        /// `(word_rect, is_spelling)` pairs.
+        rects: Vec<(ScreenRect, bool)>,
+    },
+    /// Flash newly fixed words green after replacement.
+    FlashGreen {
+        /// Focused control rectangle.
+        anchor: ScreenRect,
+        /// Word rectangles in the updated text.
+        rects: Vec<ScreenRect>,
+    },
+}
 
 /// Everything the controller needs from the rest of the app.
 #[derive(Clone)]
@@ -54,12 +73,27 @@ pub struct AutoDeps {
     pub warm: Arc<dyn Fn() + Send + Sync>,
     /// Where status changes go.
     pub status: StatusSink,
+    /// Optional visual cue sink for preview underlines and green flash.
+    pub visual: Option<Arc<dyn Fn(VisualCue) + Send + Sync>>,
 }
 
 struct Pending {
     snapshot: FieldSnapshot,
     span: SentenceSpan,
     replacement: String,
+}
+
+#[derive(Clone)]
+struct PreparedOutcome {
+    not_english: bool,
+    failure: Option<String>,
+    fixed: Option<String>,
+}
+
+struct Prepared {
+    generation: u64,
+    text_hash: u64,
+    rx: watch::Receiver<Option<PreparedOutcome>>,
 }
 
 #[derive(Default)]
@@ -69,6 +103,7 @@ struct Inner {
     seen: VecDeque<u64>,
     active_request: Option<AssistRequestId>,
     pending: Option<Pending>,
+    prepared: Option<Prepared>,
     nudged_setup: bool,
 }
 
@@ -164,6 +199,7 @@ impl AutoFixController {
             let mut inner = self.lock();
             inner.backoff.on_user_activity();
             inner.pending = None;
+            inner.prepared = None;
             inner.active_request.take()
         };
         if let Some(id) = active {
@@ -182,6 +218,112 @@ impl AutoFixController {
 
     fn skip(&self, reason: &'static str) {
         tracing::debug!(reason, "auto: skipped");
+    }
+
+    /// Starts an auto-fix request quietly in the background before the long pause finishes.
+    pub async fn prepare(self: &Arc<Self>) {
+        let generation = self.generation.load(Ordering::Acquire);
+        let prefs = (self.deps.prefs)();
+        if !prefs.auto_enabled {
+            return;
+        }
+        let bridge = Arc::clone(&self.deps.bridge);
+        let Ok(Ok(snapshot)) = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await
+        else {
+            return;
+        };
+        if snapshot.read_only || self.superseded(generation) {
+            return;
+        }
+        let readiness = (self.deps.readiness)();
+        let cloud = readiness.is_cloud();
+        if prefs.rules.check(&snapshot.process_name, cloud).is_err() {
+            return;
+        }
+        if cloud && !prefs.api_auto_opt_in {
+            return;
+        }
+        let Ok(span) = whole_text_span(snapshot.paragraph.expose(), snapshot.caret_utf16) else {
+            return;
+        };
+        if self.was_seen(&span.text) || !readiness.is_ready() {
+            return;
+        }
+        if !self.lock().backoff.allows(Instant::now()) {
+            return;
+        }
+        loop {
+            let wait = self.lock().limiter.try_acquire(Instant::now());
+            match wait {
+                Ok(()) => break,
+                Err(wait) => {
+                    tokio::time::sleep(wait).await;
+                    if self.superseded(generation) {
+                        return;
+                    }
+                }
+            }
+        }
+        let Ok(request) = AssistRequest::new(Action::Fix, UserText::new(span.text.clone()), None)
+        else {
+            return;
+        };
+        let (tx, rx) = watch::channel(None);
+        {
+            let mut inner = self.lock();
+            if self.superseded(generation) {
+                return;
+            }
+            inner.prepared = Some(Prepared {
+                generation,
+                text_hash: hash_text(&span.text),
+                rx,
+            });
+        }
+        let request = request.primary_only();
+        let (ev_tx, mut ev_rx) = mpsc::channel::<AssistEvent>(16);
+        let id = self.deps.assist.start(request, ev_tx);
+        self.lock().active_request = Some(id);
+
+        let mut result: Option<String> = None;
+        let mut quick: Option<String> = None;
+        let mut not_english = false;
+        let mut failure: Option<String> = None;
+        let collect = async {
+            while let Some(ev) = ev_rx.recv().await {
+                match ev {
+                    AssistEvent::NotEnglish => not_english = true,
+                    AssistEvent::QuickFix(Some(t)) => quick = Some(t),
+                    AssistEvent::SuggestionReady { index: 0, text, .. } => result = Some(text),
+                    AssistEvent::FromCache(v) => {
+                        if let Some(first) = v.into_iter().next() {
+                            result = Some(first);
+                        }
+                    }
+                    AssistEvent::Error(msg) => failure = Some(msg),
+                    AssistEvent::Finished => break,
+                    _ => {}
+                }
+            }
+        };
+        if tokio::time::timeout(REQUEST_TIMEOUT, collect)
+            .await
+            .is_err()
+        {
+            self.deps.assist.cancel(id);
+            failure = Some(ApiFailure::Timeout.to_string());
+        }
+        {
+            let mut inner = self.lock();
+            if inner.active_request == Some(id) {
+                inner.active_request = None;
+            }
+        }
+        let _ = tx.send(Some(PreparedOutcome {
+            not_english,
+            failure,
+            fixed: result.or(quick),
+        }));
     }
 
     /// Checks the current sentence once the person has paused.
@@ -282,81 +424,106 @@ impl AutoFixController {
             return;
         }
 
-        // 5. Back-off and rate limits.
-        if !self.lock().backoff.allows(Instant::now()) {
-            self.skip("backoff");
-            return;
-        }
-        loop {
-            let wait = self.lock().limiter.try_acquire(Instant::now());
-            match wait {
-                Ok(()) => break,
-                Err(wait) => {
-                    tokio::time::sleep(wait).await;
-                    if self.superseded(generation) {
-                        self.skip("superseded_before_request");
-                        return;
-                    }
+        let text_hash = hash_text(&span.text);
+        let prepared_rx = {
+            let mut inner = self.lock();
+            inner
+                .prepared
+                .take()
+                .filter(|p| p.generation == generation && p.text_hash == text_hash)
+                .map(|p| p.rx)
+        };
+
+        let (not_english, failure, fixed_opt) = if let Some(mut rx) = prepared_rx {
+            while rx.borrow().is_none() {
+                if rx.changed().await.is_err() {
+                    break;
                 }
             }
-        }
-
-        // 6. Warm the local model and show that we are working.
-        let local = !cloud;
-        let loaded = (self.deps.engine_loaded)();
-        if local && !loaded {
-            (self.deps.warm)();
-            self.emit(AutoStatus::WakingUp, anchor);
+            if let Some(outcome) = rx.borrow().clone() {
+                (outcome.not_english, outcome.failure, outcome.fixed)
+            } else {
+                (false, Some("Cancelled".to_string()), None)
+            }
         } else {
-            self.emit(AutoStatus::Checking, anchor);
-        }
-
-        // 7. Ask the engine for the single primary fix.
-        let Ok(request) = AssistRequest::new(Action::Fix, UserText::new(span.text.clone()), None)
-        else {
-            self.skip("sentence_empty");
-            self.emit(AutoStatus::Idle, anchor);
-            return;
-        };
-        let request = request.primary_only();
-        let (tx, mut rx) = mpsc::channel::<AssistEvent>(16);
-        let id = self.deps.assist.start(request, tx);
-        self.lock().active_request = Some(id);
-
-        let mut result: Option<String> = None;
-        let mut quick: Option<String> = None;
-        let mut not_english = false;
-        let mut failure: Option<String> = None;
-        let collect = async {
-            while let Some(ev) = rx.recv().await {
-                match ev {
-                    AssistEvent::NotEnglish => not_english = true,
-                    AssistEvent::QuickFix(Some(t)) => quick = Some(t),
-                    AssistEvent::SuggestionReady { index: 0, text, .. } => result = Some(text),
-                    AssistEvent::FromCache(v) => {
-                        if let Some(first) = v.into_iter().next() {
-                            result = Some(first);
+            // 5. Back-off and rate limits.
+            if !self.lock().backoff.allows(Instant::now()) {
+                self.skip("backoff");
+                return;
+            }
+            loop {
+                let wait = self.lock().limiter.try_acquire(Instant::now());
+                match wait {
+                    Ok(()) => break,
+                    Err(wait) => {
+                        tokio::time::sleep(wait).await;
+                        if self.superseded(generation) {
+                            self.skip("superseded_before_request");
+                            return;
                         }
                     }
-                    AssistEvent::Error(msg) => failure = Some(msg),
-                    AssistEvent::Finished => break,
-                    _ => {}
                 }
             }
-        };
-        if tokio::time::timeout(REQUEST_TIMEOUT, collect)
-            .await
-            .is_err()
-        {
-            self.deps.assist.cancel(id);
-            failure = Some(ApiFailure::Timeout.to_string());
-        }
-        {
-            let mut inner = self.lock();
-            if inner.active_request == Some(id) {
-                inner.active_request = None;
+
+            // 6. Warm the local model and show that we are working.
+            let local = !cloud;
+            let loaded = (self.deps.engine_loaded)();
+            if local && !loaded {
+                (self.deps.warm)();
+                self.emit(AutoStatus::WakingUp, anchor);
+            } else {
+                self.emit(AutoStatus::Checking, anchor);
             }
-        }
+
+            // 7. Ask the engine for the single primary fix.
+            let Ok(request) =
+                AssistRequest::new(Action::Fix, UserText::new(span.text.clone()), None)
+            else {
+                self.skip("sentence_empty");
+                self.emit(AutoStatus::Idle, anchor);
+                return;
+            };
+            let request = request.primary_only();
+            let (tx, mut rx) = mpsc::channel::<AssistEvent>(16);
+            let id = self.deps.assist.start(request, tx);
+            self.lock().active_request = Some(id);
+
+            let mut result: Option<String> = None;
+            let mut quick: Option<String> = None;
+            let mut not_english = false;
+            let mut failure: Option<String> = None;
+            let collect = async {
+                while let Some(ev) = rx.recv().await {
+                    match ev {
+                        AssistEvent::NotEnglish => not_english = true,
+                        AssistEvent::QuickFix(Some(t)) => quick = Some(t),
+                        AssistEvent::SuggestionReady { index: 0, text, .. } => result = Some(text),
+                        AssistEvent::FromCache(v) => {
+                            if let Some(first) = v.into_iter().next() {
+                                result = Some(first);
+                            }
+                        }
+                        AssistEvent::Error(msg) => failure = Some(msg),
+                        AssistEvent::Finished => break,
+                        _ => {}
+                    }
+                }
+            };
+            if tokio::time::timeout(REQUEST_TIMEOUT, collect)
+                .await
+                .is_err()
+            {
+                self.deps.assist.cancel(id);
+                failure = Some(ApiFailure::Timeout.to_string());
+            }
+            {
+                let mut inner = self.lock();
+                if inner.active_request == Some(id) {
+                    inner.active_request = None;
+                }
+            }
+            (not_english, failure, result.or(quick))
+        };
 
         // 8. Latest wins: more typing means this result is stale.
         if self.superseded(generation) {
@@ -389,7 +556,7 @@ impl AutoFixController {
         }
         self.lock().backoff.on_success();
 
-        let Some(fixed) = result.or(quick) else {
+        let Some(fixed) = fixed_opt else {
             // The engine's answer failed validation. Say nothing rather than claim a result.
             self.skip("no_result");
             self.remember(&span.text);
@@ -470,9 +637,75 @@ impl AutoFixController {
             return;
         }
 
+        let (orig_ranges, fixed_ranges) = changed_word_ranges(&span.text, &replacement);
+        let prefs = (self.deps.prefs)();
+        if prefs.preview_changes
+            && prefs.preview_ms > 0
+            && let Some(a) = anchor
+            && let Some(visual) = &self.deps.visual
+            && !orig_ranges.is_empty()
+        {
+            let abs_orig: Vec<(usize, usize)> = orig_ranges
+                .iter()
+                .map(|&(s, e)| (span.start_utf16 + s, span.start_utf16 + e))
+                .collect();
+            let b = Arc::clone(&self.deps.bridge);
+            if let Ok(Ok(rects)) =
+                tokio::task::spawn_blocking(move || b.word_rects(&abs_orig)).await
+                && !rects.is_empty()
+            {
+                let lookup = self.deps.assist.word_lookup();
+                let typed: Vec<(ScreenRect, bool)> = rects
+                    .into_iter()
+                    .zip(orig_ranges.iter())
+                    .map(|(r, &(s, e))| {
+                        let is_spell = slice_utf16(&span.text, s, e)
+                            .and_then(|w| {
+                                lookup
+                                    .as_ref()
+                                    .map(|l| !l.is_known(&w.to_ascii_lowercase()))
+                            })
+                            .unwrap_or(false);
+                        (r, is_spell)
+                    })
+                    .collect();
+                visual(VisualCue::Preview {
+                    anchor: a,
+                    rects: typed,
+                });
+                tokio::time::sleep(Duration::from_millis(u64::from(
+                    prefs.preview_ms.min(1_500),
+                )))
+                .await;
+                if self.superseded(generation) {
+                    self.skip("field_changed_before_apply");
+                    self.emit(AutoStatus::Idle, anchor);
+                    return;
+                }
+            }
+        }
+
         self.remember(&replacement);
         match self.replace(&snapshot, &span, &replacement).await {
-            Ok(ReplaceOutcome::Replaced) => self.emit(AutoStatus::Fixed { words }, anchor),
+            Ok(ReplaceOutcome::Replaced) => {
+                if let Some(a) = anchor
+                    && let Some(visual) = &self.deps.visual
+                    && !fixed_ranges.is_empty()
+                {
+                    let abs_fixed: Vec<(usize, usize)> = fixed_ranges
+                        .iter()
+                        .map(|&(s, e)| (span.start_utf16 + s, span.start_utf16 + e))
+                        .collect();
+                    let b = Arc::clone(&self.deps.bridge);
+                    if let Ok(Ok(rects)) =
+                        tokio::task::spawn_blocking(move || b.word_rects(&abs_fixed)).await
+                        && !rects.is_empty()
+                    {
+                        visual(VisualCue::FlashGreen { anchor: a, rects });
+                    }
+                }
+                self.emit(AutoStatus::Fixed { words }, anchor);
+            }
             Ok(ReplaceOutcome::CopiedToClipboard { .. })
             | Err(BridgeError::UnsupportedTarget(_)) => {
                 self.lock().pending = Some(Pending {
@@ -751,6 +984,7 @@ mod tests {
             engine_loaded: Arc::new(|| true),
             warm: Arc::new(|| {}),
             status: Arc::new(move |s, _| sink_statuses.lock().expect("lock").push(s)),
+            visual: None,
         };
         Rig {
             controller: AutoFixController::new(deps),
@@ -1034,6 +1268,27 @@ mod tests {
         assert_eq!(
             r.statuses.lock().expect("l").last(),
             Some(&AutoStatus::Fixed { words: 3 })
+        );
+    }
+
+    #[tokio::test]
+    async fn prepare_reuses_result_without_second_assist_call() {
+        let mut assist = StubAssist::new(Script::Ready("I received your message yesterday."));
+        Arc::get_mut(&mut assist).expect("unique").delay = Duration::from_millis(300);
+        let r = rig(StubBridge::new(TYPO), assist, local(), Prefs::default());
+
+        let c = Arc::clone(&r.controller);
+        tokio::spawn(async move { c.prepare().await });
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        r.controller.on_pause().await;
+
+        assert_eq!(r.assist.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            r.bridge.replaced.lock().expect("l").as_slice(),
+            [(
+                "i recieved your mesage".to_string(),
+                "I received your message".to_string()
+            )]
         );
     }
 }

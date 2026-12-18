@@ -448,6 +448,15 @@ pub fn word_rects(
     Ok(out)
 }
 
+/// Returns the bounding rectangle of the currently focused element without reading any text.
+pub fn focus_rect(uia: &UIAutomation) -> Option<ScreenRect> {
+    let element = uia.get_focused_element().ok()?;
+    if element.is_password().unwrap_or(false) {
+        return None;
+    }
+    element_rect(&element)
+}
+
 fn range_last_rect(r: &uiautomation::patterns::UITextRange) -> Option<ScreenRect> {
     use windows_sys::Win32::System::Com::SAFEARRAY;
     use windows_sys::Win32::System::Ole::{
