@@ -14,8 +14,17 @@ export component MainWindow inherits Window {
     // Settings properties
     in-out property <bool> run-on-startup: false;
     in property <string> app-version: "0.1.0";
+    in-out property <int> api-provider-index: 0;
+    in-out property <string> api-key: "";
+    in-out property <string> api-model: "";
+    in property <bool> api-connected: false;
+    in property <string> api-status-text: "Local model mode";
+    in property <string> api-recommendation: "";
     in-out property <[ToastMessage]> toasts: [];
     callback toggle-run-on-startup(bool);
+    callback connect-api(int, string, string);
+    callback disconnect-api();
+    callback recommend-local-via-api();
 
     // Cache properties
     in property <string> cache-usage-text: "0 entries · 0.0 MB";
@@ -132,8 +141,23 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             run-on-startup <=> root.run-on-startup;
             app-version: root.app-version;
+            api-provider-index <=> root.api-provider-index;
+            api-key <=> root.api-key;
+            api-model <=> root.api-model;
+            api-connected: root.api-connected;
+            api-status-text: root.api-status-text;
+            api-recommendation: root.api-recommendation;
             toggle-run-on-startup(enabled) => {
                 root.toggle-run-on-startup(enabled);
+            }
+            connect-api(provider, key, model) => {
+                root.connect-api(provider, key, model);
+            }
+            disconnect-api() => {
+                root.disconnect-api();
+            }
+            recommend-local-via-api() => {
+                root.recommend-local-via-api();
             }
         }
     }

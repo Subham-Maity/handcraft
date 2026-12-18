@@ -1,11 +1,20 @@
-import { CheckBox } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, Button } from "std-widgets.slint";
 import { Palette, Type, Space } from "../theme.slint";
 
 export component SettingsPage inherits Rectangle {
     in-out property <bool> run-on-startup: false;
     in property <string> app-version: "0.1.0";
     in property <string> hotkey-label: "Ctrl+Alt+Space";
+    in-out property <int> api-provider-index: 0;
+    in-out property <string> api-key: "";
+    in-out property <string> api-model: "";
+    in property <bool> api-connected: false;
+    in property <string> api-status-text: "Local model mode";
+    in property <string> api-recommendation: "";
     callback toggle-run-on-startup(bool);
+    callback connect-api(int, string, string);
+    callback disconnect-api();
+    callback recommend-local-via-api();
 
     background: transparent;
 
@@ -47,6 +56,82 @@ export component SettingsPage inherits Rectangle {
                     toggled => {
                         root.toggle-run-on-startup(self.checked);
                     }
+                }
+            }
+        }
+
+        // Third-Party API Mode (Low RAM) section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "Third-Party API (Low RAM Mode)";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                Text {
+                    text: root.api-status-text;
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: root.api-connected ? Palette.signal : Palette.ink-2;
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    ComboBox {
+                        model: ["Gemini", "DeepSeek", "OpenAI", "Claude", "Nemotron", "Grok"];
+                        current-index <=> root.api-provider-index;
+                    }
+                    LineEdit {
+                        placeholder-text: "Paste API key...";
+                        input-type: password;
+                        text <=> root.api-key;
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                LineEdit {
+                    placeholder-text: "Model override (optional, e.g. gemini-2.5-flash)";
+                    text <=> root.api-model;
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Button {
+                        text: root.api-connected ? "Disconnect API" : "Connect API (Unload Local)";
+                        clicked => {
+                            if (root.api-connected) {
+                                root.disconnect-api();
+                            } else {
+                                root.connect-api(root.api-provider-index, root.api-key, root.api-model);
+                            }
+                        }
+                    }
+                    Button {
+                        text: "Recommend Local Model";
+                        enabled: root.api-connected;
+                        clicked => {
+                            root.recommend-local-via-api();
+                        }
+                    }
+                }
+
+                if root.api-recommendation != "" : Text {
+                    text: root.api-recommendation;
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.ink-1;
+                    wrap: word-wrap;
                 }
             }
         }

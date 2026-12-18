@@ -162,6 +162,56 @@ pub fn dispatch_command(
                 tray_slot.update_for_engine(&state.engine.status());
             }
             AppCommand::Shutdown => {}
+            AppCommand::ConnectApi {
+                provider_index,
+                api_key,
+                model: _,
+            } => {
+                let provider_name = match provider_index {
+                    0 => "Gemini",
+                    1 => "DeepSeek",
+                    2 => "OpenAI",
+                    3 => "Claude",
+                    4 => "Nemotron",
+                    5 => "Grok",
+                    _ => "API",
+                };
+                let key_empty = api_key.trim().is_empty();
+                let weak = main_weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak.upgrade() {
+                        if key_empty {
+                            win.set_api_connected(false);
+                            win.set_api_status_text("Please enter an API key.".into());
+                        } else {
+                            win.set_api_connected(true);
+                            win.set_api_status_text(
+                                format!("Connected: {provider_name} (Local model unloaded)").into(),
+                            );
+                        }
+                    }
+                });
+            }
+            AppCommand::DisconnectApi => {
+                let weak = main_weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak.upgrade() {
+                        win.set_api_connected(false);
+                        win.set_api_status_text("Local model mode".into());
+                        win.set_api_recommendation("".into());
+                    }
+                });
+            }
+            AppCommand::RecommendLocalViaApi => {
+                let weak = main_weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak.upgrade() {
+                        win.set_api_recommendation(
+                            "Recommended for low RAM: Qwen3 0.6B (~900 MB RAM) — best fit for low-memory PCs.".into(),
+                        );
+                    }
+                });
+            }
         }
     })
 }
@@ -263,8 +313,44 @@ fn wire_callbacks(window: &MainWindow, popup: &PopupWindow, rt: &Rc<BackgroundRu
     }
     {
         let rt = Rc::clone(rt);
+        window.on_connect_api(move |provider_index, api_key, model| {
+            rt.send(AppCommand::ConnectApi {
+                provider_index,
+                api_key: api_key.to_string(),
+                model: model.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_disconnect_api(move || {
+            rt.send(AppCommand::DisconnectApi);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_recommend_local_via_api(move || {
+            rt.send(AppCommand::RecommendLocalViaApi);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
         popup.on_close_requested(move || {
             rt.send(AppCommand::ClosePopup);
+        });
+    }
+    {
+        let weak = popup.as_weak();
+        popup.on_drag_moved(move |dx, dy| {
+            if let Some(p) = weak.upgrade() {
+                let win = p.window();
+                let scale = win.scale_factor();
+                let pos = win.position();
+                win.set_position(slint::PhysicalPosition::new(
+                    pos.x + (dx * scale).round() as i32,
+                    pos.y + (dy * scale).round() as i32,
+                ));
+            }
         });
     }
     {

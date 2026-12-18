@@ -24,6 +24,19 @@ pub enum AppCommand {
         /// Desired autostart state.
         enabled: bool,
     },
+    /// Connects a third-party API provider and unloads the local model.
+    ConnectApi {
+        /// Provider index from the Settings UI ComboBox.
+        provider_index: i32,
+        /// Secret API key.
+        api_key: String,
+        /// Optional model override.
+        model: String,
+    },
+    /// Disconnects the third-party API provider and returns to local mode.
+    DisconnectApi,
+    /// Asks the connected API to recommend a low-RAM local model.
+    RecommendLocalViaApi,
     /// Import a local `.gguf` file and mark it as the active model.
     ImportAndActivateModel {
         /// Path to the local `.gguf` file.
