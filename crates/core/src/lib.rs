@@ -23,6 +23,7 @@ pub mod prompt;
 pub mod secret_vault;
 pub mod settings;
 pub mod sound;
+pub mod storage_cleaner;
 pub mod text;
 
 #[cfg(test)]

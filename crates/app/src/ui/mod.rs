@@ -136,6 +136,15 @@ pub fn dispatch_command(
             AppCommand::DeleteCacheEntry { id, page } => {
                 cache::handle_delete_cache_entry(state, main_weak, id, page).await;
             }
+            AppCommand::SetCacheMarked { id, marked, page } => {
+                cache::handle_set_cache_marked(state, main_weak, id, marked, page).await;
+            }
+            AppCommand::SelectCachePageMarked { marked, page } => {
+                cache::handle_select_cache_page_marked(state, main_weak, marked, page).await;
+            }
+            AppCommand::DeleteMarkedCache { page } => {
+                cache::handle_delete_marked_cache(state, main_weak, page).await;
+            }
             AppCommand::ClearAllCache => {
                 cache::handle_clear_all_cache(state, main_weak).await;
             }
@@ -159,6 +168,9 @@ pub fn dispatch_command(
             }
             AppCommand::CopyHistoryText { text } => {
                 history::handle_copy_history_text(state, main_weak, text).await;
+            }
+            AppCommand::CleanStorageNow => {
+                auto::handle_clean_storage_now(state, main_weak).await;
             }
             AppCommand::LoadModelsPage => {
                 models::handle_load_models_page(state, main_weak).await;
@@ -202,7 +214,10 @@ pub fn dispatch_command(
             }
             AppCommand::PauseCurrentApp => auto::handle_pause_current_app(state).await,
             AppCommand::TogglePill => auto::handle_toggle_pill(state, main_weak).await,
-            AppCommand::SavePrefs(prefs) => auto::handle_save_prefs(state, *prefs).await,
+            AppCommand::SavePrefs(prefs) => {
+                auto::handle_save_prefs(Arc::clone(&state), *prefs).await;
+                auto::push_storage_status(&state, &main_weak);
+            }
             AppCommand::EnableAutoMode => auto::handle_enable_auto_mode(state, main_weak).await,
             AppCommand::PrepareSetupCard => auto::handle_prepare_setup(state).await,
             AppCommand::DownloadRecommended => {
@@ -611,6 +626,43 @@ fn wire_callbacks(
     {
         let rt = Rc::clone(rt);
         let weak_main = window.as_weak();
+        window.on_set_cache_marked(move |id, marked| {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::SetCacheMarked {
+                id: i64::from(id),
+                marked,
+                page,
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_select_cache_page_marked(move |marked| {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::SelectCachePageMarked { marked, page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_delete_marked_cache(move || {
+            let page = weak_main
+                .upgrade()
+                .and_then(|w| usize::try_from(w.get_cache_page()).ok())
+                .unwrap_or(0);
+            rt.send(AppCommand::DeleteMarkedCache { page });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
         window.on_refresh_history(move || {
             let page = weak_main
                 .upgrade()
@@ -699,6 +751,12 @@ fn wire_callbacks(
             rt.send(AppCommand::CopyHistoryText {
                 text: text.to_string(),
             });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_clean_storage_now(move || {
+            rt.send(AppCommand::CleanStorageNow);
         });
     }
     {

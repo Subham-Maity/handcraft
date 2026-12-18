@@ -33,10 +33,17 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> sound-enabled: true;
     in-out property <float> sound-volume: 50;
     in-out property <int> accent-index: 0;
+    in-out property <bool> storage-auto-clean: true;
+    in-out property <float> storage-limit-mb: 30;
+    in-out property <int> clean-mode-index: 0;
+    in-out property <int> history-max-days-index: 0;
+    in property <string> storage-usage-text: "Cache 0.0 MB · History 0.0 MB · Limit 30 MB";
+    in property <bool> storage-over-limit-warning: false;
     in-out property <bool> dirty: false;
     callback prefs-changed();
     callback save-clicked();
     callback discard-clicked();
+    callback clean-storage-now();
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
     callback test-api(int, string, string, string);
@@ -535,6 +542,118 @@ export component SettingsPage inherits Rectangle {
                     font-size: Type.caption;
                     color: Palette.ink-2;
                     wrap: word-wrap;
+                }
+            }
+        }
+
+        // Storage section
+        Rectangle {
+            background: Palette.stone-800;
+            border-radius: Palette.r-md;
+            border-width: 1px;
+            border-color: Palette.stone-700;
+
+            VerticalLayout {
+                padding: Space.s16;
+                spacing: Space.s8;
+
+                Text {
+                    text: "Storage";
+                    font-family: Palette.font-ui;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    color: Palette.ink-1;
+                }
+
+                CheckBox {
+                    text: "Auto-delete when storage is over the limit";
+                    checked <=> root.storage-auto-clean;
+                    toggled => { root.dirty = true; root.prefs-changed(); }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s12;
+                    Text {
+                        text: "Storage limit: " + Math.round(root.storage-limit-mb) + " MB";
+                        font-family: Palette.font-ui;
+                        font-size: Type.body;
+                        color: Palette.ink-1;
+                        vertical-alignment: center;
+                        min-width: 150px;
+                    }
+                    Slider {
+                        horizontal-stretch: 1;
+                        minimum: 20;
+                        maximum: 50;
+                        step: 5;
+                        value <=> root.storage-limit-mb;
+                        changed(v) => { root.dirty = true; root.prefs-changed(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s12;
+                    Text {
+                        text: "When over the limit, delete";
+                        font-family: Palette.font-ui;
+                        font-size: Type.body;
+                        color: Palette.ink-1;
+                        vertical-alignment: center;
+                        min-width: 180px;
+                    }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: ["Marked items first, then oldest", "Only marked items"];
+                        current-index <=> root.clean-mode-index;
+                        selected => { root.dirty = true; root.prefs-changed(); }
+                    }
+                }
+
+                if root.storage-over-limit-warning: Text {
+                    text: "Over limit: mark items to delete or raise the limit";
+                    font-family: Palette.font-ui;
+                    font-size: Type.caption;
+                    color: Palette.warn;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s12;
+                    Text {
+                        text: "Delete history older than";
+                        font-family: Palette.font-ui;
+                        font-size: Type.body;
+                        color: Palette.ink-1;
+                        vertical-alignment: center;
+                        min-width: 180px;
+                    }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: ["Never", "7 days", "30 days", "90 days"];
+                        current-index <=> root.history-max-days-index;
+                        selected => { root.dirty = true; root.prefs-changed(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Space.s12;
+                    alignment: space-between;
+
+                    Text {
+                        text: root.storage-usage-text;
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+
+                    StoneButton {
+                        text: "Clean up now";
+                        kind: "secondary";
+                        clicked => {
+                            root.clean-storage-now();
+                        }
+                    }
                 }
             }
         }

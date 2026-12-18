@@ -47,12 +47,19 @@ export component MainWindow inherits Window {
     in-out property <bool> sound-enabled: true;
     in-out property <float> sound-volume: 50;
     in-out property <int> accent-index: 0;
+    in-out property <bool> storage-auto-clean: true;
+    in-out property <float> storage-limit-mb: 30;
+    in-out property <int> clean-mode-index: 0;
+    in-out property <int> history-max-days-index: 0;
+    in property <string> storage-usage-text: "Cache 0.0 MB · History 0.0 MB · Limit 30 MB";
+    in property <bool> storage-over-limit-warning: false;
     in-out property <bool> settings-dirty: false;
     in-out property <bool> show-api-consent: false;
     in-out property <string> api-consent-provider: "API";
     callback prefs-changed();
     callback save-prefs();
     callback discard-prefs();
+    callback clean-storage-now();
     callback api-consent-accepted();
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
@@ -66,10 +73,14 @@ export component MainWindow inherits Window {
     in-out property <int> cache-page: 0;
     in property <bool> cache-has-prev: false;
     in property <bool> cache-has-next: false;
+    in-out property <bool> cache-page-selected: false;
     callback refresh-cache();
     callback prev-cache-page();
     callback next-cache-page();
     callback delete-cache-entry(int);
+    callback set-cache-marked(int, bool);
+    callback select-cache-page-marked(bool);
+    callback delete-marked-cache();
     callback clear-all-cache();
 
     // History properties
@@ -198,10 +209,14 @@ export component MainWindow inherits Window {
             current-page: root.cache-page;
             has-prev: root.cache-has-prev;
             has-next: root.cache-has-next;
+            page-selected <=> root.cache-page-selected;
             refresh-cache => { root.refresh-cache(); }
             prev-page => { root.prev-cache-page(); }
             next-page => { root.next-cache-page(); }
             delete-entry(id) => { root.delete-cache-entry(id); }
+            set-marked(id, marked) => { root.set-cache-marked(id, marked); }
+            select-page-marked(marked) => { root.select-cache-page-marked(marked); }
+            delete-marked => { root.delete-marked-cache(); }
             clear-all-cache => { root.clear-all-cache(); }
         }
 
@@ -254,10 +269,17 @@ export component MainWindow inherits Window {
             sound-enabled <=> root.sound-enabled;
             sound-volume <=> root.sound-volume;
             accent-index <=> root.accent-index;
+            storage-auto-clean <=> root.storage-auto-clean;
+            storage-limit-mb <=> root.storage-limit-mb;
+            clean-mode-index <=> root.clean-mode-index;
+            history-max-days-index <=> root.history-max-days-index;
+            storage-usage-text: root.storage-usage-text;
+            storage-over-limit-warning: root.storage-over-limit-warning;
             dirty <=> root.settings-dirty;
             prefs-changed() => { root.prefs-changed(); }
             save-clicked() => { root.save-prefs(); }
             discard-clicked() => { root.discard-prefs(); }
+            clean-storage-now() => { root.clean-storage-now(); }
             toggle-run-on-startup(enabled) => {
                 root.toggle-run-on-startup(enabled);
             }

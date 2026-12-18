@@ -81,6 +81,7 @@ pub fn start(state: Arc<AppState>) {
         }),
         status: Arc::new(move |status: AutoStatus, anchor| {
             if matches!(status, AutoStatus::Fixed { .. }) {
+                state_for_status.record_storage_write_and_maybe_clean();
                 underline::post_hide();
                 let state_refresh = Arc::clone(&state_for_status);
                 tokio::spawn(async move {
@@ -112,6 +113,13 @@ pub fn start(state: Arc<AppState>) {
     // Intentionally ignore: a second start keeps the first controller.
     let _ = state.auto.set(Arc::clone(&controller));
     publish_prefs(&state);
+
+    let st_clean = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || {
+        if let Err(err) = st_clean.run_storage_cleanup() {
+            tracing::warn!(error = %err, "startup storage cleanup failed");
+        }
+    });
 
     tokio::spawn(async move {
         poll_typing(state, controller).await;
@@ -314,6 +322,45 @@ pub async fn handle_save_prefs(state: Arc<AppState>, prefs: Prefs) {
     publish_prefs(&state);
 }
 
+/// Runs storage cleanup on demand and pushes updated usage to Settings.
+pub async fn handle_clean_storage_now(state: Arc<AppState>, main: Weak<MainWindow>) {
+    let st = Arc::clone(&state);
+    let res = tokio::task::spawn_blocking(move || st.run_storage_cleanup()).await;
+    match res {
+        Ok(Ok(report)) => {
+            push_storage_status(&state, &main);
+            let mb = report.deleted_bytes as f64 / (1024.0 * 1024.0);
+            show_toast(
+                &main,
+                format!("Cleaned {} items ({mb:.1} MB)", report.deleted_rows),
+                ToastKind::Success,
+            );
+        }
+        Ok(Err(err)) => show_toast(&main, err.to_string(), ToastKind::Error),
+        Err(err) => tracing::error!(error = %err, "clean storage task panicked"),
+    }
+}
+
+/// Pushes live storage usage and over-limit warning to Settings.
+pub fn push_storage_status(state: &AppState, weak: &Weak<MainWindow>) {
+    let prefs = state.prefs_now();
+    let (cache_b, hist_b) =
+        handcraft_core::storage_cleaner::logical_storage_bytes(&state.db).unwrap_or((0, 0));
+    let limit_mb = prefs.storage_limit_mb.clamp(20, 50);
+    let limit_bytes = u64::from(limit_mb) * 1024 * 1024;
+    let over_limit = prefs.clean_only_marked && cache_b.saturating_add(hist_b) > limit_bytes;
+    let cache_mb = cache_b as f64 / (1024.0 * 1024.0);
+    let hist_mb = hist_b as f64 / (1024.0 * 1024.0);
+    let text = format!("Cache {cache_mb:.1} MB · History {hist_mb:.1} MB · Limit {limit_mb} MB");
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            win.set_storage_usage_text(text.into());
+            win.set_storage_over_limit_warning(over_limit);
+        }
+    });
+}
+
 /// Enables auto mode from the pill's "Auto ○" chip and persists the preference.
 pub async fn handle_enable_auto_mode(state: Arc<AppState>, main: Weak<MainWindow>) {
     let mut prefs = state.prefs_now();
@@ -375,6 +422,15 @@ pub fn push_prefs(weak: &Weak<MainWindow>, prefs: &Prefs) {
             win.set_sound_enabled(prefs.sound_enabled);
             win.set_sound_volume(f32::from(prefs.sound_volume));
             win.set_accent_index(pill::index_of_accent(prefs.accent));
+            win.set_storage_auto_clean(prefs.storage_auto_clean);
+            win.set_storage_limit_mb(f32::from(prefs.storage_limit_mb.clamp(20, 50)));
+            win.set_clean_mode_index(if prefs.clean_only_marked { 1 } else { 0 });
+            win.set_history_max_days_index(match prefs.history_max_days {
+                7 => 1,
+                30 => 2,
+                90 => 3,
+                _ => 0,
+            });
         }
     });
 }
@@ -403,6 +459,15 @@ pub fn prefs_from_window(win: &MainWindow, current: &Prefs) -> Prefs {
     p.sound_enabled = win.get_sound_enabled();
     p.sound_volume = win.get_sound_volume().clamp(0.0, 100.0).round() as u8;
     p.accent = pill::accent_from_index(win.get_accent_index());
+    p.storage_auto_clean = win.get_storage_auto_clean();
+    p.storage_limit_mb = win.get_storage_limit_mb().round().clamp(20.0, 50.0) as u8;
+    p.clean_only_marked = win.get_clean_mode_index() == 1;
+    p.history_max_days = match win.get_history_max_days_index() {
+        1 => 7,
+        2 => 30,
+        3 => 90,
+        _ => 0,
+    };
     p
 }
 

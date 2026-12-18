@@ -24,6 +24,10 @@ const K_VOLUME: &str = "sound.volume";
 const K_PILL_HIDDEN: &str = "pill.hidden";
 const K_ACCENT: &str = "pill.accent";
 const K_GLASS: &str = "pill.glass";
+const K_STORAGE_AUTO_CLEAN: &str = "storage.auto_clean";
+const K_STORAGE_LIMIT_MB: &str = "storage.limit_mb";
+const K_CLEAN_ONLY_MARKED: &str = "storage.clean_only_marked";
+const K_HISTORY_MAX_DAYS: &str = "storage.history_max_days";
 const K_POS_PREFIX: &str = "pill.pos.";
 
 /// Default sound volume on a 0-100 scale.
@@ -121,6 +125,14 @@ pub struct Prefs {
     pub accent: Accent,
     /// Use the glass material when the OS supports it.
     pub glass: bool,
+    /// Automatically delete cache/history when over the combined limit.
+    pub storage_auto_clean: bool,
+    /// Combined cache + history limit in megabytes (20..=50).
+    pub storage_limit_mb: u8,
+    /// When over limit, delete only marked items.
+    pub clean_only_marked: bool,
+    /// Delete history older than this many days (`0` = never).
+    pub history_max_days: u16,
 }
 
 impl Default for Prefs {
@@ -143,6 +155,10 @@ impl Default for Prefs {
             pill_hidden: false,
             accent: Accent::default(),
             glass: true,
+            storage_auto_clean: true,
+            storage_limit_mb: 30,
+            clean_only_marked: false,
+            history_max_days: 0,
         }
     }
 }
@@ -231,6 +247,24 @@ impl PrefsStore {
             pill_hidden: parse_bool(self.settings.get(K_PILL_HIDDEN)?, d.pill_hidden),
             accent: Accent::parse(self.settings.get(K_ACCENT)?.as_deref()),
             glass: parse_bool(self.settings.get(K_GLASS)?, d.glass),
+            storage_auto_clean: parse_bool(
+                self.settings.get(K_STORAGE_AUTO_CLEAN)?,
+                d.storage_auto_clean,
+            ),
+            storage_limit_mb: self
+                .settings
+                .get(K_STORAGE_LIMIT_MB)?
+                .and_then(|v| v.parse::<u8>().ok())
+                .map_or(d.storage_limit_mb, |v| v.clamp(20, 50)),
+            clean_only_marked: parse_bool(
+                self.settings.get(K_CLEAN_ONLY_MARKED)?,
+                d.clean_only_marked,
+            ),
+            history_max_days: self
+                .settings
+                .get(K_HISTORY_MAX_DAYS)?
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(d.history_max_days),
         })
     }
 
@@ -289,6 +323,16 @@ impl PrefsStore {
         self.settings.set(K_PILL_HIDDEN, bool_str(p.pill_hidden))?;
         self.settings.set(K_ACCENT, p.accent.id())?;
         self.settings.set(K_GLASS, bool_str(p.glass))?;
+        self.settings
+            .set(K_STORAGE_AUTO_CLEAN, bool_str(p.storage_auto_clean))?;
+        self.settings.set(
+            K_STORAGE_LIMIT_MB,
+            &p.storage_limit_mb.clamp(20, 50).to_string(),
+        )?;
+        self.settings
+            .set(K_CLEAN_ONLY_MARKED, bool_str(p.clean_only_marked))?;
+        self.settings
+            .set(K_HISTORY_MAX_DAYS, &p.history_max_days.to_string())?;
         Ok(())
     }
 

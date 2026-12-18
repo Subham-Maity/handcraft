@@ -872,6 +872,7 @@ pub async fn handle_use_suggestion(
         Ok(Ok(ReplaceOutcome::Replaced)) => {
             pill::post_status(handcraft_core::autofix::AutoStatus::Fixed { words }, anchor);
             let history = Arc::clone(&state.history);
+            let st_clean = Arc::clone(&state);
             let model_id = state.current_model_id();
             let orig = original.clone();
             let fixed = replacement.clone();
@@ -887,6 +888,7 @@ pub async fn handle_use_suggestion(
                 ) {
                     tracing::warn!(error = %err, "failed to record manual fix history");
                 }
+                st_clean.record_storage_write_and_maybe_clean();
             });
         }
         Ok(Ok(ReplaceOutcome::CopiedToClipboard { .. })) => {

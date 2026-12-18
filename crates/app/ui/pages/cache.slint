@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { CheckBox, ScrollView } from "std-widgets.slint";
 import { Palette, Type, Space, Motion } from "../theme.slint";
 import { StoneButton } from "../components/buttons.slint";
 
@@ -8,6 +8,7 @@ export struct CacheEntryItem {
     action: string,
     model-id: string,
     preview: string,
+    marked: bool,
 }
 
 export component CachePage inherits Rectangle {
@@ -16,11 +17,15 @@ export component CachePage inherits Rectangle {
     in property <int> current-page: 0;
     in property <bool> has-prev: false;
     in property <bool> has-next: false;
+    in-out property <bool> page-selected: false;
 
     callback refresh-cache();
     callback prev-page();
     callback next-page();
     callback delete-entry(int);
+    callback set-marked(int, bool);
+    callback select-page-marked(bool);
+    callback delete-marked();
     callback clear-all-cache();
 
     private property <bool> confirm-clear-open: false;
@@ -66,11 +71,29 @@ export component CachePage inherits Rectangle {
                 spacing: Space.s8;
                 alignment: end;
 
+                CheckBox {
+                    text: "Select page";
+                    checked <=> root.page-selected;
+                    enabled: root.entries.length > 0;
+                    toggled => {
+                        root.select-page-marked(self.checked);
+                    }
+                }
+
                 StoneButton {
                     text: "Refresh";
                     kind: "secondary";
                     clicked => {
                         root.refresh-cache();
+                    }
+                }
+
+                StoneButton {
+                    text: "Delete marked";
+                    kind: "secondary";
+                    enabled: root.entries.length > 0;
+                    clicked => {
+                        root.delete-marked();
                     }
                 }
 
@@ -134,6 +157,14 @@ export component CachePage inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Space.s8;
                                     alignment: start;
+
+                                    CheckBox {
+                                        text: "";
+                                        checked: entry.marked;
+                                        toggled => {
+                                            root.set-marked(entry.id, self.checked);
+                                        }
+                                    }
 
                                     Text {
                                         text: entry.created-at;

@@ -94,6 +94,27 @@ pub enum AppCommand {
         /// Current page index to refresh.
         page: usize,
     },
+    /// Mark or unmark a cache entry.
+    SetCacheMarked {
+        /// Row ID.
+        id: i64,
+        /// Marked state.
+        marked: bool,
+        /// Current page index.
+        page: usize,
+    },
+    /// Mark or unmark all cache entries on the current page.
+    SelectCachePageMarked {
+        /// Marked state.
+        marked: bool,
+        /// Current page index.
+        page: usize,
+    },
+    /// Delete all marked cache entries.
+    DeleteMarkedCache {
+        /// Current page index.
+        page: usize,
+    },
     /// Clear all cached entries.
     ClearAllCache,
     /// Load a page of fix history entries.
@@ -136,6 +157,8 @@ pub enum AppCommand {
         /// Text to copy.
         text: String,
     },
+    /// Run storage cleanup immediately and update the Settings usage readout.
+    CleanStorageNow,
     /// Load hardware info, recommendation, and model list.
     LoadModelsPage,
     /// Run the memory bandwidth speed test.
