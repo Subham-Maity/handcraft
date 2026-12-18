@@ -20,8 +20,8 @@ export component GlassPanel inherits Rectangle {
             ? Accent.a.with-alpha(0.45)
             : @linear-gradient(145deg, Palette.glass-edge 0%, Palette.glass-edge-bottom 100%));
 
-    drop-shadow-blur: root.active-glow ? 26px : 30px;
-    drop-shadow-color: root.active-glow ? Accent.a.with-alpha(0.32) : #000000.with-alpha(0.55);
+    drop-shadow-blur: root.active-glow ? 18px : 24px;
+    drop-shadow-color: root.active-glow ? Accent.a.with-alpha(0.22) : #000000.with-alpha(0.45);
     drop-shadow-offset-y: root.active-glow ? 6px : 12px;
 
     transform-scale: (root.hover-pop && panel-hover.has-hover && !SoundFx.reduced-motion) ? 1.01 : 1.0;
@@ -78,7 +78,7 @@ export component SpaceBackdrop inherits Rectangle {
         width: 440px;
         height: 440px;
         border-radius: 220px;
-        background: @radial-gradient(circle, Palette.neon-violet.with-alpha(0.16) 0%, transparent 70%);
+        background: @radial-gradient(circle, Palette.neon-violet.with-alpha(0.09) 0%, transparent 70%);
     }
 
     // Drifting Orb 2 (Cyan)
@@ -88,7 +88,7 @@ export component SpaceBackdrop inherits Rectangle {
         width: 400px;
         height: 400px;
         border-radius: 200px;
-        background: @radial-gradient(circle, Palette.neon-cyan.with-alpha(0.13) 0%, transparent 70%);
+        background: @radial-gradient(circle, Palette.neon-cyan.with-alpha(0.07) 0%, transparent 70%);
     }
 
     // Drifting Orb 3 (Magenta)
@@ -98,20 +98,7 @@ export component SpaceBackdrop inherits Rectangle {
         width: 460px;
         height: 460px;
         border-radius: 230px;
-        background: @radial-gradient(circle, Palette.neon-magenta.with-alpha(0.12) 0%, transparent 70%);
-    }
-
-    // Faint 24px sci-fi dot grid (2% white)
-    for row in 30: HorizontalLayout {
-        y: row * 24px;
-        x: 12px;
-        spacing: 22px;
-        for col in 42: Rectangle {
-            width: 2px;
-            height: 2px;
-            border-radius: 1px;
-            background: #FFFFFF.with-alpha(0.02);
-        }
+        background: @radial-gradient(circle, Palette.neon-magenta.with-alpha(0.06) 0%, transparent 70%);
     }
 }
 
@@ -484,22 +471,19 @@ export component NeonComboBox inherits Rectangle {
     in property <bool> enabled: true;
     callback selected(int);
 
-    private property <bool> open: false;
-
     height: 36px;
     min-width: 140px;
-    background: open ? Palette.glass-hover : Palette.glass-fill;
+    background: face.has-hover ? Palette.glass-hover : Palette.glass-fill;
     border-radius: Palette.r-sm;
     border-width: 1px;
-    border-color: open ? Accent.a : Palette.glass-edge;
+    border-color: face.has-hover ? Palette.ink-3 : Palette.glass-edge;
     opacity: root.enabled ? 1.0 : 0.45;
-    z: root.open ? 50 : 1;
+    animate background { duration: Motion.micro; }
 
     HorizontalLayout {
         padding-left: Space.s12;
         padding-right: Space.s12;
         spacing: Space.s8;
-        alignment: space-between;
 
         Text {
             horizontal-stretch: 1;
@@ -511,69 +495,74 @@ export component NeonComboBox inherits Rectangle {
             overflow: elide;
         }
 
-        Path {
+        Rectangle {
             width: 10px;
-            height: 6px;
-            y: (parent.height - self.height) / 2;
-            stroke: Palette.ink-2;
-            stroke-width: 1.5px;
-            commands: "M 1 1 L 5 5 L 9 1";
+            Path {
+                width: 10px;
+                height: 6px;
+                y: (parent.height - self.height) / 2;
+                stroke: Palette.ink-2;
+                stroke-width: 1.5px;
+                commands: "M 1 1 L 5 5 L 9 1";
+            }
         }
     }
 
-    TouchArea {
+    face := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             SoundFx.play("click");
-            root.open = !root.open;
+            pop.show();
         }
     }
 
-    if root.open: GlassPanel {
+    // A real popup: opaque, drawn above everything, closes on any outside click.
+    pop := PopupWindow {
         x: 0;
-        y: parent.height + 4px;
-        width: parent.width;
-        height: root.model.length * 32px + 8px;
-        corner-radius: Palette.r-sm;
-        background: #121022.with-alpha(0.96);
-        z: 100;
+        y: root.height + 4px;
+        width: root.width;
+        height: Math.min(root.model.length, 8) * 32px + 10px;
+        close-policy: close-on-click-outside;
 
-        VerticalLayout {
-            padding: 4px;
-            for opt[idx] in root.model: Rectangle {
-                height: 32px;
-                border-radius: 6px;
-                background: item-touch.has-hover ? Palette.glass-hover : transparent;
+        Rectangle {
+            background: #15132A;
+            border-radius: Palette.r-sm;
+            border-width: 1px;
+            border-color: #FFFFFF.with-alpha(0.16);
+            clip: true;
 
-                if idx == root.current-index || item-touch.has-hover: Rectangle {
-                    x: 2px;
-                    y: 6px;
-                    width: 3px;
-                    height: 20px;
-                    border-radius: 1.5px;
-                    background: Accent.a;
-                }
+            Flickable {
+                content-height: root.model.length * 32px + 10px;
+                VerticalLayout {
+                    padding: 5px;
+                    for opt[idx] in root.model: Rectangle {
+                        height: 32px;
+                        border-radius: 6px;
+                        background: item-touch.has-hover ? #FFFFFF.with-alpha(0.10)
+                            : idx == root.current-index ? Accent.a.with-alpha(0.14) : transparent;
 
-                Text {
-                    x: 12px;
-                    width: parent.width - 16px;
-                    height: parent.height;
-                    text: opt;
-                    font-family: Palette.font-ui;
-                    font-size: Type.body;
-                    color: idx == root.current-index ? Palette.ink-1 : Palette.ink-2;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            height: parent.height;
+                            text: opt;
+                            font-family: Palette.font-ui;
+                            font-size: Type.body;
+                            color: idx == root.current-index ? Accent.a : Palette.ink-1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
 
-                item-touch := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => {
-                        root.current-index = idx;
-                        root.open = false;
-                        SoundFx.play("click");
-                        root.selected(idx);
+                        item-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.current-index = idx;
+                                SoundFx.play("click");
+                                root.selected(idx);
+                                pop.close();
+                            }
+                        }
                     }
                 }
             }
@@ -581,7 +570,7 @@ export component NeonComboBox inherits Rectangle {
     }
 }
 
-// Glass input field with neon focus glow.
+// Glass input field. The neon edge appears only while it has focus.
 export component NeonInput inherits Rectangle {
     in-out property <string> text: "";
     in property <string> placeholder-text: "";
@@ -591,24 +580,39 @@ export component NeonInput inherits Rectangle {
 
     height: 36px;
     border-radius: Palette.r-sm;
-    background: Palette.glass-fill;
-    border-width: edit.has-focus ? 1.5px : 1px;
-    border-color: edit.has-focus
-        ? @linear-gradient(135deg, Accent.a 0%, Accent.b 100%)
-        : Palette.glass-edge;
-    drop-shadow-blur: edit.has-focus ? 14px : 0px;
-    drop-shadow-color: edit.has-focus ? Accent.a.with-alpha(0.35) : transparent;
+    background: edit.has-focus ? Palette.glass-hover : Palette.glass-fill;
+    border-width: 1px;
+    border-color: edit.has-focus ? Accent.a : Palette.glass-edge;
+    opacity: root.enabled ? 1.0 : 0.45;
+    clip: true;
+    animate background, border-color { duration: Motion.micro; }
 
-    edit := LineEdit {
-        x: 4px;
-        y: 2px;
-        width: parent.width - 8px;
-        height: parent.height - 4px;
+    if root.text == "" && !edit.has-focus: Text {
+        x: Space.s12;
+        width: parent.width - 2 * Space.s12;
+        height: parent.height;
+        text: root.placeholder-text;
+        font-family: Palette.font-ui;
+        font-size: Type.body;
+        color: Palette.ink-3;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    edit := TextInput {
+        x: Space.s12;
+        width: parent.width - 2 * Space.s12;
+        height: parent.height;
         text <=> root.text;
-        placeholder-text: root.placeholder-text;
         input-type: root.input-type;
         enabled: root.enabled;
-        edited(val) => { root.edited(val); }
+        single-line: true;
+        vertical-alignment: center;
+        font-family: Palette.font-ui;
+        font-size: Type.body;
+        color: Palette.ink-1;
+        selection-background-color: Accent.a.with-alpha(0.40);
+        edited => { root.edited(self.text); }
     }
 }
 

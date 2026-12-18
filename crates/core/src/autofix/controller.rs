@@ -234,6 +234,27 @@ impl AutoFixController {
         tracing::debug!(reason, "auto: skipped");
     }
 
+    /// Reads the focused field, retrying briefly: browsers and Electron apps build their
+    /// accessibility tree on the first request, so the first read often fails.
+    async fn snapshot_with_retry(&self) -> Result<FieldSnapshot, BridgeError> {
+        let mut last = BridgeError::NoFocusedText;
+        for attempt in 0..3 {
+            let bridge = Arc::clone(&self.deps.bridge);
+            match tokio::task::spawn_blocking(move || bridge.snapshot_field()).await {
+                Ok(Ok(s)) => return Ok(s),
+                Ok(Err(
+                    e @ (BridgeError::ElevatedTarget | BridgeError::PasswordField),
+                )) => return Err(e),
+                Ok(Err(e)) => last = e,
+                Err(_) => last = BridgeError::Os("snapshot task failed".to_string()),
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(220)).await;
+            }
+        }
+        Err(last)
+    }
+
     /// Starts an auto-fix request quietly in the background before the long pause finishes.
     pub async fn prepare(self: &Arc<Self>) {
         let generation = self.generation.load(Ordering::Acquire);
@@ -241,9 +262,7 @@ impl AutoFixController {
         if !prefs.auto_enabled {
             return;
         }
-        let bridge = Arc::clone(&self.deps.bridge);
-        let Ok(Ok(snapshot)) = tokio::task::spawn_blocking(move || bridge.snapshot_field()).await
-        else {
+        let Ok(snapshot) = self.snapshot_with_retry().await else {
             return;
         };
         if snapshot.read_only || self.superseded(generation) {
@@ -294,7 +313,7 @@ impl AutoFixController {
                 rx,
             });
         }
-        let request = request.primary_only();
+        let request = if cloud { request.primary_only().trust_language() } else { request.primary_only() };
         let (ev_tx, mut ev_rx) = mpsc::channel::<AssistEvent>(16);
         let id = self.deps.assist.start(request, ev_tx);
         self.lock().active_request = Some(id);
@@ -351,23 +370,19 @@ impl AutoFixController {
         }
 
         // 1. Read the field silently. Password fields, terminals and no focus stay silent.
-        let bridge = Arc::clone(&self.deps.bridge);
-        let snapshot = match tokio::task::spawn_blocking(move || bridge.snapshot_field()).await {
-            Ok(Ok(s)) => s,
-            Ok(Err(BridgeError::ElevatedTarget)) => {
+        let snapshot = match self.snapshot_with_retry().await {
+            Ok(s) => s,
+            Err(BridgeError::ElevatedTarget) => {
                 self.skip("snapshot_failed:ElevatedTarget");
                 self.emit(AutoStatus::CantEdit("admin app"), None);
                 return;
             }
-            Ok(Err(err)) => {
-                tracing::debug!(
+            Err(err) => {
+                // Info level: this is the usual reason "nothing happened" in some apps.
+                tracing::info!(
                     reason = %format!("snapshot_failed:{}", bridge_error_kind(&err)),
                     "auto: skipped"
                 );
-                return;
-            }
-            Err(_) => {
-                self.skip("snapshot_failed:JoinError");
                 return;
             }
         };
@@ -497,7 +512,7 @@ impl AutoFixController {
                 self.emit(AutoStatus::Idle, anchor);
                 return;
             };
-            let request = request.primary_only();
+            let request = if cloud { request.primary_only().trust_language() } else { request.primary_only() };
             let (tx, mut rx) = mpsc::channel::<AssistEvent>(16);
             let id = self.deps.assist.start(request, tx);
             self.lock().active_request = Some(id);

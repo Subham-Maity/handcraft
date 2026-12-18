@@ -382,6 +382,7 @@ pub async fn handle_hotkey_pressed(state: Arc<AppState>, popup_weak: Weak<PopupW
         text: captured.text.clone(),
         instruction: None,
         primary_only: false,
+        skip_language_gate: state.readiness().is_cloud(),
     };
 
     {

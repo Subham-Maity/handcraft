@@ -430,6 +430,7 @@ async fn run_assist(params: RunParams) {
     // 1. Language gate & optional QuickFixer run only on the initial request.
     let quick_fix_text = if mode == AssistMode::Initial {
         if request.action == Action::Fix
+            && !request.skip_language_gate
             && language_gate(&request.text, words.as_ref()) == TextLanguage::NotEnglish
         {
             send_event(&events, AssistEvent::NotEnglish).await;

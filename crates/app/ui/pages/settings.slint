@@ -51,6 +51,9 @@ export component SettingsPage inherits Rectangle {
     callback toggle-run-on-startup(bool);
     callback connect-api(int, string, string, string);
     callback test-api(int, string, string, string);
+    callback fetch-models(int, string, string);
+    in property <[string]> api-models: [];
+    private property <bool> fetch-pending: false;
     callback disconnect-api();
     callback recommend-local-via-api();
 
@@ -68,10 +71,22 @@ export component SettingsPage inherits Rectangle {
         if (root.api-provider-index == 6) {
             return root.api-model;
         }
+        if (root.api-models.length > 0) {
+            return root.api-models[root.api-model-index];
+        }
         return root.provider-models(root.api-provider-index)[root.api-model-index];
     }
 
     background: transparent;
+
+    Timer {
+        interval: 900ms;
+        running: root.fetch-pending;
+        triggered => {
+            root.fetch-pending = false;
+            root.fetch-models(root.api-provider-index, root.api-base-url, root.api-key);
+        }
+    }
 
     FocusScope {
         key-pressed(event) => {
@@ -84,6 +99,7 @@ export component SettingsPage inherits Rectangle {
 
     VerticalLayout {
         ScrollView {
+            content-width: self.width;
             vertical-stretch: 1;
             VerticalLayout {
         padding: Space.s16;
@@ -141,6 +157,7 @@ export component SettingsPage inherits Rectangle {
 
                 Text {
                     text: root.api-status-text;
+                wrap: word-wrap;
                     font-family: Palette.font-ui;
                     font-size: Type.caption;
                     color: root.api-connected ? Accent.a : Palette.ink-2;
@@ -151,14 +168,16 @@ export component SettingsPage inherits Rectangle {
                     NeonComboBox {
                         model: ["Gemini", "DeepSeek", "OpenAI", "Claude", "Nemotron", "Grok", "Custom (OpenRouter / etc.)"];
                         current-index <=> root.api-provider-index;
-                        selected => {
+                        selected(i) => {
                             root.api-model-index = 0;
+                            root.fetch-models(i, root.api-base-url, root.api-key);
                         }
                     }
                     NeonInput {
                         placeholder-text: "Paste API key...";
                         input-type: password;
                         text <=> root.api-key;
+                        edited => { root.fetch-pending = true; }
                         horizontal-stretch: 1;
                     }
                 }
@@ -169,7 +188,7 @@ export component SettingsPage inherits Rectangle {
                 }
 
                 if root.api-provider-index != 6 : NeonComboBox {
-                    model: root.provider-models(root.api-provider-index);
+                    model: root.api-models.length > 0 ? root.api-models : root.provider-models(root.api-provider-index);
                     current-index <=> root.api-model-index;
                 }
 

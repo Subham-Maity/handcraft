@@ -44,6 +44,15 @@ pub async fn handle_load_settings(state: Arc<AppState>, weak: Weak<MainWindow>) 
     // Restore the saved engine (API key comes from the OS vault, never from a file).
     state.apply_engine_choice().await;
     push_api_state(&state, &weak);
+    if let Ok(Some(api)) = state.engine_cfg.api_settings() {
+        let idx = handcraft_core::inference::ApiProvider::ALL
+            .iter()
+            .position(|p| *p == api.provider)
+            .unwrap_or(0) as i32;
+        let base = api.base_url.clone().unwrap_or_default();
+        handle_fetch_models(Arc::clone(&state), weak.clone(), idx, base, String::new()).await;
+        push_api_state(&state, &weak);
+    }
 }
 
 /// Updates OS autostart registration and reconciles the UI toggle.
@@ -179,6 +188,68 @@ fn build_api_settings(
         model: model.trim().to_string(),
         base_url: (provider == ApiProvider::Custom).then(|| base.to_string()),
     })
+}
+
+/// Loads the provider's live model list (fastest first) into the model drop-down.
+pub async fn handle_fetch_models(
+    state: Arc<AppState>,
+    weak: Weak<MainWindow>,
+    provider_index: i32,
+    base_url: String,
+    api_key: String,
+) {
+    use handcraft_core::inference::{ApiConfig, list_models};
+    let mut key = api_key.trim().to_string();
+    if key.is_empty() {
+        // Nothing typed: use the key saved in the OS vault for this provider.
+        let provider = handcraft_core::inference::ApiProvider::from_index(provider_index);
+        if let Ok(Some(saved)) = state.engine_cfg.api_key(provider) {
+            key = saved.to_string();
+        }
+    }
+    if key.len() < 8 {
+        set_api_models(&weak, Vec::new());
+        return;
+    }
+    let api = match build_api_settings(provider_index, &base_url, "") {
+        Ok(api) => api,
+        Err(_) => {
+            set_api_models(&weak, Vec::new());
+            return;
+        }
+    };
+    let mut cfg = ApiConfig::new(api.provider, key, "model")
+        .with_command_hook(Arc::clone(&state.api_command_hook));
+    if let Some(url) = api.base_url {
+        cfg = cfg.with_base_url(url);
+    }
+    match list_models(cfg).await {
+        Ok(models) => {
+            let n = models.len();
+            set_api_models(&weak, models);
+            set_api_status(
+                &weak,
+                format!("Found {n} models. The fastest is selected."),
+                false,
+            );
+        }
+        Err(err) => {
+            set_api_models(&weak, Vec::new());
+            set_api_status(&weak, format!("Could not load models: {err}"), false);
+        }
+    }
+}
+
+fn set_api_models(weak: &Weak<MainWindow>, models: Vec<String>) {
+    let weak = weak.clone();
+    // Intentionally ignore: UI event loop may have already exited during shutdown.
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            let items: Vec<slint::SharedString> = models.into_iter().map(Into::into).collect();
+            win.set_api_models(slint::ModelRc::new(slint::VecModel::from(items)));
+            win.set_api_model_index(0);
+        }
+    });
 }
 
 /// Tests the typed key without saving it anywhere.

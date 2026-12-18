@@ -281,6 +281,14 @@ pub fn dispatch_command(
                 )
                 .await;
             }
+            AppCommand::FetchModels {
+                provider_index,
+                base_url,
+                api_key,
+            } => {
+                settings::handle_fetch_models(state, main_weak, provider_index, base_url, api_key)
+                    .await;
+            }
             AppCommand::DisconnectApi => {
                 settings::handle_disconnect_api(state, main_weak).await;
             }
@@ -600,6 +608,16 @@ fn wire_callbacks(
                 base_url: base_url.to_string(),
                 api_key: api_key.to_string(),
                 model: model.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_fetch_models(move |provider_index, base_url, api_key| {
+            rt.send(AppCommand::FetchModels {
+                provider_index,
+                base_url: base_url.to_string(),
+                api_key: api_key.to_string(),
             });
         });
     }

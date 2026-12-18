@@ -4,7 +4,7 @@ use crate::fastpath::contains_all_protected_spans;
 use crate::prompt::postprocess::levenshtein_chars;
 
 /// Most characters (as a share of the longer text) auto mode may change on its own.
-pub const AUTO_MAX_EDIT_RATIO: f64 = 0.30;
+pub const AUTO_MAX_EDIT_RATIO: f64 = 0.55;
 
 /// Most words auto mode may change on its own.
 pub const AUTO_MAX_CHANGED_WORDS: usize = 8;
@@ -122,14 +122,14 @@ pub fn decide(original: &str, fixed: &str) -> AutoDecision {
     }
     let words = changed_words(original, fixed);
     let orig_word_count = original.split_whitespace().count();
-    let max_changed_words = AUTO_MAX_CHANGED_WORDS.max(orig_word_count * 35 / 100);
+    let max_changed_words = AUTO_MAX_CHANGED_WORDS.max(orig_word_count * 70 / 100);
     let longest = original.chars().count().max(fixed.chars().count()).max(1);
     let edit_ratio = levenshtein_chars(original, fixed) as f64 / longest as f64;
     let len_ratio = fixed.chars().count() as f64 / original.chars().count().max(1) as f64;
 
     let safe = edit_ratio <= AUTO_MAX_EDIT_RATIO
         && words <= max_changed_words
-        && (0.85..=1.20).contains(&len_ratio)
+        && (0.6..=1.8).contains(&len_ratio)
         && fixed.matches('\n').count() == original.matches('\n').count()
         && contains_all_protected_spans(original, fixed);
 

@@ -46,6 +46,15 @@ pub enum AppCommand {
         /// Model identifier.
         model: String,
     },
+    /// Fetches the live model list for a provider and key.
+    FetchModels {
+        /// Provider index from the Settings UI ComboBox.
+        provider_index: i32,
+        /// Custom OpenAI-compatible base URL (when provider_index == 6).
+        base_url: String,
+        /// Secret API key.
+        api_key: String,
+    },
     /// Disconnects the third-party API provider and returns to local mode.
     DisconnectApi,
     /// Asks the connected API to recommend a low-RAM local model.
