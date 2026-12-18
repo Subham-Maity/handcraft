@@ -159,6 +159,22 @@ pub enum AppCommand {
     },
     /// Run storage cleanup immediately and update the Settings usage readout.
     CleanStorageNow,
+    /// Load setup wizard recommendations, changelog, and readiness.
+    LoadSetupPage,
+    /// Run a live Fix pass inside the setup wizard's "Try it" step.
+    TrySetupFix {
+        /// Sample text from the embedded editor.
+        text: String,
+    },
+    /// Finish the setup wizard, persist prefs + autostart + done version.
+    FinishSetup {
+        /// Whether to start with Windows.
+        autostart: bool,
+        /// Preferences configured in the wizard.
+        prefs: Box<handcraft_core::prefs::Prefs>,
+    },
+    /// Open the main window directly on the Setup wizard page.
+    OpenMainSetup,
     /// Load hardware info, recommendation, and model list.
     LoadModelsPage,
     /// Run the memory bandwidth speed test.

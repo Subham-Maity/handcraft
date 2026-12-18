@@ -5,6 +5,7 @@ import { ModelsPage, ModelRowItem } from "pages/models.slint";
 import { CachePage, CacheEntryItem } from "pages/cache.slint";
 import { HistoryPage, HistoryEntryItem, HistoryDiffToken } from "pages/history.slint";
 import { SettingsPage } from "pages/settings.slint";
+import { SetupWizardPage } from "pages/setup.slint";
 import { ToastMessage, ToastOverlay } from "components/toast.slint";
 export { AppTray } from "tray.slint";
 export { PopupWindow, PopupSuggestion } from "popup.slint";
@@ -122,6 +123,24 @@ export component MainWindow inherits Window {
     callback confirm-override-model(string);
     callback delete-model(string);
     callback import-gguf();
+
+    // Setup wizard properties
+    in-out property <int> setup-step: 1;
+    in-out property <bool> setup-is-update: false;
+    in property <string> setup-whats-new-text: "";
+    in property <string> setup-recommended-id: "";
+    in property <string> setup-recommended-label: "Recommended local model";
+    in property <bool> setup-engine-ready: false;
+    in property <float> setup-download-progress: 0.0;
+    in property <bool> setup-downloading: false;
+    in-out property <string> setup-try-text: "i recieved you mesage yesterdy";
+    in property <string> setup-try-fixed: "";
+    in property <bool> setup-try-busy: false;
+    callback setup-download-recommended();
+    callback setup-try-fix(string);
+    callback setup-finish();
+    callback setup-skip();
+    callback run-setup-again();
 
     title: "Handcraft";
     icon: @image-url("../assets/icon.png");
@@ -283,6 +302,47 @@ export component MainWindow inherits Window {
             recommend-local-via-api() => {
                 root.recommend-local-via-api();
             }
+            run-setup-again() => {
+                root.run-setup-again();
+            }
+        }
+
+        if root.active-tab == "setup" : SetupWizardPage {
+            vertical-stretch: 1;
+            step <=> root.setup-step;
+            is-update: root.setup-is-update;
+            app-version: root.app-version;
+            whats-new-text: root.setup-whats-new-text;
+            recommended-id: root.setup-recommended-id;
+            recommended-label: root.setup-recommended-label;
+            engine-ready: root.setup-engine-ready;
+            download-progress: root.setup-download-progress;
+            downloading: root.setup-downloading;
+            api-provider-index <=> root.api-provider-index;
+            api-base-url <=> root.api-base-url;
+            api-key <=> root.api-key;
+            api-model-index <=> root.api-model-index;
+            api-model <=> root.api-model;
+            api-connected: root.api-connected;
+            api-status-text: root.api-status-text;
+            auto-enabled <=> root.auto-enabled;
+            api-auto-opt-in <=> root.api-auto-opt-in;
+            api-all-apps <=> root.api-all-apps;
+            api-allowed-apps <=> root.api-allowed-apps;
+            typing-style <=> root.typing-style;
+            loading-style <=> root.loading-style;
+            accent-index <=> root.accent-index;
+            sound-enabled <=> root.sound-enabled;
+            try-text <=> root.setup-try-text;
+            try-fixed: root.setup-try-fixed;
+            try-busy: root.setup-try-busy;
+            run-on-startup <=> root.run-on-startup;
+            download-recommended => { root.setup-download-recommended(); }
+            connect-api(p, u, k, m) => { root.connect-api(p, u, k, m); }
+            test-api(p, u, k, m) => { root.test-api(p, u, k, m); }
+            try-fix(txt) => { root.setup-try-fix(txt); }
+            finish-setup => { root.setup-finish(); }
+            skip-setup => { root.setup-skip(); }
         }
     }
 

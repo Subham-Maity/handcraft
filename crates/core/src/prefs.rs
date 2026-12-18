@@ -23,6 +23,7 @@ const K_SOUND: &str = "sound.enabled";
 const K_VOLUME: &str = "sound.volume";
 const K_UI_SOUNDS: &str = "sound.ui_clicks";
 const K_HOVER_SOUNDS: &str = "sound.ui_hover";
+const K_SETUP_DONE_VERSION: &str = "setup.done_version";
 const K_PILL_HIDDEN: &str = "pill.hidden";
 const K_ACCENT: &str = "pill.accent";
 const K_GLASS: &str = "pill.glass";
@@ -375,6 +376,16 @@ impl PrefsStore {
         self.settings
             .set(K_HISTORY_MAX_DAYS, &p.history_max_days.to_string())?;
         Ok(())
+    }
+
+    /// Reads the version string recorded when the setup wizard was last finished.
+    pub fn setup_done_version(&self) -> Result<Option<String>, SettingsError> {
+        self.settings.get(K_SETUP_DONE_VERSION)
+    }
+
+    /// Records that the setup wizard was finished for `version`.
+    pub fn set_setup_done_version(&self, version: &str) -> Result<(), SettingsError> {
+        self.settings.set(K_SETUP_DONE_VERSION, version)
     }
 
     /// Reads the saved pill position for a monitor as fractions of its work area.

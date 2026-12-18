@@ -7,6 +7,7 @@ pub mod models;
 pub mod pill;
 pub mod popup;
 pub mod settings;
+pub mod setup;
 pub mod toast;
 pub mod underline;
 
@@ -176,6 +177,27 @@ pub fn dispatch_command(
             AppCommand::CleanStorageNow => {
                 auto::handle_clean_storage_now(state, main_weak).await;
             }
+            AppCommand::LoadSetupPage => {
+                setup::handle_load_setup_page(state, main_weak).await;
+            }
+            AppCommand::TrySetupFix { text } => {
+                setup::handle_try_setup_fix(state, main_weak, text).await;
+            }
+            AppCommand::FinishSetup { autostart, prefs } => {
+                setup::handle_finish_setup(state, main_weak, autostart, *prefs).await;
+            }
+            AppCommand::OpenMainSetup => {
+                setup::handle_load_setup_page(Arc::clone(&state), main_weak.clone()).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = main_weak.upgrade() {
+                        win.set_active_tab("setup".into());
+                        win.set_setup_step(1);
+                        let _ = win.show();
+                        win.set_acrylic(apply_window_glass(win.window()));
+                        win.set_window_active(true);
+                    }
+                });
+            }
             AppCommand::LoadModelsPage => {
                 models::handle_load_models_page(state, main_weak).await;
             }
@@ -292,6 +314,7 @@ pub fn run_gui(
     rt: &Rc<BackgroundRuntime>,
     tray_slot: &TraySlot,
     start_in_tray: bool,
+    after_install: bool,
     started_at: Instant,
 ) -> Result<(), slint::PlatformError> {
     let GuiWindows {
@@ -437,7 +460,25 @@ pub fn run_gui(
         },
     );
 
-    if !start_in_tray {
+    let stored_done = state
+        .prefs
+        .setup_done_version()
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let is_update = !stored_done.is_empty() && stored_done != env!("CARGO_PKG_VERSION");
+    let show_setup = after_install
+        || stored_done != env!("CARGO_PKG_VERSION")
+        || !state.readiness().is_ready();
+
+    if show_setup {
+        window.set_active_tab("setup".into());
+        window.set_setup_is_update(is_update);
+        window.set_setup_step(if is_update { 0 } else { 1 });
+        rt.send(AppCommand::LoadSetupPage);
+    }
+
+    if !start_in_tray || show_setup {
         window.show()?;
         window.set_acrylic(apply_window_glass(window.window()));
         window.set_window_active(true);
@@ -835,6 +876,55 @@ fn wire_callbacks(
         let rt = Rc::clone(rt);
         window.on_clean_storage_now(move || {
             rt.send(AppCommand::CleanStorageNow);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_setup_download_recommended(move || {
+            rt.send(AppCommand::DownloadRecommended);
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_setup_try_fix(move |text| {
+            rt.send(AppCommand::TrySetupFix {
+                text: text.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        let state = Arc::clone(state);
+        window.on_setup_finish(move || {
+            if let Some(win) = weak_main.upgrade() {
+                let prefs = auto::prefs_from_window(&win, &state.prefs_now());
+                let autostart = win.get_run_on_startup();
+                rt.send(AppCommand::FinishSetup {
+                    autostart,
+                    prefs: Box::new(prefs),
+                });
+            }
+        });
+    }
+    {
+        let weak_main = window.as_weak();
+        window.on_setup_skip(move || {
+            if let Some(win) = weak_main.upgrade() {
+                win.set_active_tab("models".into());
+            }
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        let weak_main = window.as_weak();
+        window.on_run_setup_again(move || {
+            if let Some(win) = weak_main.upgrade() {
+                win.set_active_tab("setup".into());
+                win.set_setup_is_update(false);
+                win.set_setup_step(1);
+                rt.send(AppCommand::LoadSetupPage);
+            }
         });
     }
     {

@@ -872,31 +872,7 @@ impl PillUi {
     }
 
     fn open_setup(&mut self) {
-        self.rt.send(AppCommand::PrepareSetupCard);
-        let pos = self.pill.window().position();
-        let size = self.setup.window().size();
-        let work = self.current_work_area();
-        let x = pos
-            .x
-            .clamp(work.0, (work.0 + work.2 - size.width as i32).max(work.0));
-        let above = pos.y - size.height as i32 - EDGE_MARGIN;
-        let y = if above > work.1 {
-            above
-        } else {
-            pos.y + EDGE_MARGIN * 3
-        };
-        self.setup
-            .window()
-            .set_position(PhysicalPosition::new(x, y));
-        // Intentionally ignore: showing setup card is best-effort.
-        let _ = self.setup.show();
-        self.setup
-            .set_acrylic(crate::ui::apply_window_glass(self.setup.window()));
-        // Intentionally ignore: showing is best-effort.
-        let _ = self.setup.show();
-        if let Some(h) = hwnd_of(self.setup.window()) {
-            shell::configure_overlay(h, OverlayKind::Pill);
-        }
+        self.rt.send(AppCommand::OpenMainSetup);
     }
 
     /// Fills in the recommendation text on the setup card.

@@ -138,12 +138,14 @@ pub fn push_api_state(state: &AppState, weak: &Weak<MainWindow>) {
         ),
         _ => "Local model mode. Nothing leaves this PC.".to_string(),
     };
+    let ready = state.readiness().is_ready();
     let weak = weak.clone();
     // Intentionally ignore: UI event loop may have already exited during shutdown.
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = weak.upgrade() {
             win.set_api_connected(connected);
             win.set_api_status_text(text.into());
+            win.set_setup_engine_ready(ready);
         }
     });
 }

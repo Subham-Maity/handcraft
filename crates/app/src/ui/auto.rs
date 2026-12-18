@@ -384,6 +384,12 @@ pub async fn handle_download_recommended(state: Arc<AppState>, main: Weak<MainWi
         pill::post_setup_busy(false, String::new());
         return;
     };
+    let weak_start = main.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak_start.upgrade() {
+            win.set_setup_downloading(true);
+        }
+    });
     pill::post_setup_busy(true, format!("Downloading {label}. You can keep working."));
     crate::ui::models::handle_download_model(Arc::clone(&state), main.clone(), id.clone()).await;
     crate::ui::models::handle_use_model(Arc::clone(&state), main.clone(), id, true).await;
@@ -392,6 +398,14 @@ pub async fn handle_download_recommended(state: Arc<AppState>, main: Weak<MainWi
     }
     publish_prefs(&state);
     pill::post_setup_busy(false, String::new());
+    let ready = state.readiness().is_ready();
+    let weak_end = main.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak_end.upgrade() {
+            win.set_setup_downloading(false);
+            win.set_setup_engine_ready(ready);
+        }
+    });
     if needs_setup(&state) {
         show_toast(&main, "The model is not ready yet.", ToastKind::Error);
     }

@@ -28,6 +28,7 @@ enum CliAction {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CliOptions {
     start_in_tray: bool,
+    after_install: bool,
     data_dir: Option<PathBuf>,
     use_model: Option<PathBuf>,
 }
@@ -47,6 +48,7 @@ where
             "--help" | "-h" => return Ok(CliAction::Help),
             "--version" | "-V" => return Ok(CliAction::Version),
             "--tray" => opts.start_in_tray = true,
+            "--after-install" => opts.after_install = true,
             "--data-dir" => {
                 let val = iter
                     .next()
@@ -96,6 +98,7 @@ USAGE:
 
 OPTIONS:
     --tray                Start minimized to the system tray
+    --after-install       Open the setup wizard after installation
     --data-dir <PATH>     Override the application data directory
     --use-model <PATH>    Import and activate a local .gguf model on startup
     -V, --version         Print version information
@@ -292,6 +295,7 @@ fn main() -> ExitCode {
         &rt,
         &tray_slot,
         opts.start_in_tray,
+        opts.after_install,
         started_at,
     ) {
         tracing::error!(error = %err, "window event loop error");
