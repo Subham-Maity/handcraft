@@ -19,7 +19,7 @@ use super::engine::{
     BenchRequest, BenchResult, EngineStatus, GenerateRequest, InferenceEngine, InferenceEvent,
     LoadInfo, ModelConfig, RuntimeParams,
 };
-use super::error::InferenceError;
+use super::error::{ApiFailure, InferenceError};
 use super::protocol::TextSegment;
 
 /// Supported third-party LLM API providers.
@@ -42,6 +42,43 @@ pub enum ApiProvider {
 }
 
 impl ApiProvider {
+    /// Every provider, in the order shown in the settings drop-down.
+    pub const ALL: [ApiProvider; 7] = [
+        Self::Gemini,
+        Self::DeepSeek,
+        Self::OpenAi,
+        Self::Claude,
+        Self::Nemotron,
+        Self::Grok,
+        Self::Custom,
+    ];
+
+    /// Stable identifier used in settings and the secret vault.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::DeepSeek => "deepseek",
+            Self::OpenAi => "openai",
+            Self::Claude => "claude",
+            Self::Nemotron => "nemotron",
+            Self::Grok => "grok",
+            Self::Custom => "custom",
+        }
+    }
+
+    /// Parses a stable identifier written by [`ApiProvider::id`].
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// Returns the provider at `index` of [`ApiProvider::ALL`] (settings drop-down order).
+    pub fn from_index(index: i32) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(Self::Custom)
+    }
+
     /// Default lightweight/fast model name for this provider.
     pub fn default_model(self) -> &'static str {
         match self {
@@ -69,6 +106,9 @@ impl ApiProvider {
     }
 }
 
+/// Hook that adjusts the `curl` child process (for example to hide its console window).
+pub type CommandHook = Arc<dyn Fn(&mut Command) + Send + Sync>;
+
 /// Configuration for [`ApiInferenceEngine`].
 ///
 /// The API key is stored in [`Zeroizing`] and redacted in [`std::fmt::Debug`].
@@ -82,6 +122,8 @@ pub struct ApiConfig {
     pub model: String,
     /// Optional custom OpenAI-compatible base URL (for [`ApiProvider::Custom`]).
     pub base_url: Option<String>,
+    /// Optional hook applied to the spawned `curl` process.
+    pub command_hook: Option<CommandHook>,
 }
 
 impl std::fmt::Debug for ApiConfig {
@@ -112,7 +154,14 @@ impl ApiConfig {
             api_key: Zeroizing::new(api_key.into()),
             model,
             base_url: None,
+            command_hook: None,
         }
+    }
+
+    /// Applies `hook` to every spawned `curl` process.
+    pub fn with_command_hook(mut self, hook: CommandHook) -> Self {
+        self.command_hook = Some(hook);
+        self
     }
 
     /// Sets a custom OpenAI-compatible base URL (e.g. `https://openrouter.ai/api/v1`).
@@ -429,54 +478,131 @@ fn send_provider_request(
         }
     };
 
-    let resp_json = post_json_curl(&url, &headers, &body)?;
+    let resp_json = post_json_curl(config.command_hook.as_ref(), &url, &headers, &body)?;
     extract_text(config.provider, &resp_json)
 }
 
+/// A fully prepared `curl` invocation. Everything sensitive travels on stdin so that
+/// neither the API key nor the user's text ever appears in the process command line.
+struct CurlInvocation {
+    args: Vec<String>,
+    stdin: Zeroizing<Vec<u8>>,
+}
+
+/// Escapes a value for use inside a double-quoted curl config string.
+fn curl_config_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Accepts `https://` endpoints, and plain `http://` only for this PC (for local servers).
+fn validate_endpoint(url: &str) -> Result<(), InferenceError> {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = lower.strip_prefix("http://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = host.rsplit('@').next().unwrap_or(host);
+        let host_only = if let Some(v6) = host.strip_prefix('[') {
+            v6.split(']').next().unwrap_or("")
+        } else {
+            host.split(':').next().unwrap_or("")
+        };
+        if matches!(host_only, "localhost" | "127.0.0.1" | "::1") {
+            return Ok(());
+        }
+    }
+    Err(InferenceError::Api(ApiFailure::InsecureUrl))
+}
+
+/// Builds the curl command line and the stdin config for one request.
+fn build_curl_invocation(
+    url: &str,
+    headers: &[(&str, String)],
+    body: &Value,
+) -> Result<CurlInvocation, InferenceError> {
+    validate_endpoint(url)?;
+    let payload = serde_json::to_string(body)
+        .map_err(|e| InferenceError::Protocol(format!("JSON encode error: {e}")))?;
+
+    let mut cfg = String::new();
+    cfg.push_str("silent\nshow-error\n");
+    cfg.push_str("connect-timeout = 10\nmax-time = 60\n");
+    if url.trim().to_ascii_lowercase().starts_with("https://") {
+        cfg.push_str("proto = \"=https\"\nproto-redir = \"=https\"\n");
+    }
+    cfg.push_str(&format!("url = \"{}\"\n", curl_config_escape(url.trim())));
+    cfg.push_str("request = \"POST\"\n");
+    cfg.push_str("header = \"Content-Type: application/json\"\n");
+    for (name, value) in headers {
+        cfg.push_str(&format!(
+            "header = \"{}\"\n",
+            curl_config_escape(&format!("{name}: {value}"))
+        ));
+    }
+    cfg.push_str(&format!(
+        "data-binary = \"{}\"\n",
+        curl_config_escape(&payload)
+    ));
+    cfg.push_str("write-out = \"\\n%{http_code}\"\n");
+
+    Ok(CurlInvocation {
+        args: vec!["--config".to_string(), "-".to_string()],
+        stdin: Zeroizing::new(cfg.into_bytes()),
+    })
+}
+
 fn post_json_curl(
+    hook: Option<&CommandHook>,
     url: &str,
     headers: &[(&str, String)],
     body: &Value,
 ) -> Result<Value, InferenceError> {
+    let invocation = build_curl_invocation(url, headers, body)?;
+
     let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "--fail-with-body",
-        "-X",
-        "POST",
-        url,
-        "-H",
-        "Content-Type: application/json",
-    ]);
-    for (k, v) in headers {
-        cmd.arg("-H").arg(format!("{k}: {v}"));
-    }
-    cmd.args(["--data-binary", "@-"])
+    cmd.args(&invocation.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(hook) = hook {
+        hook(&mut cmd);
+    }
 
     let mut child = cmd.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
-        let payload = serde_json::to_vec(body)
-            .map_err(|e| InferenceError::Protocol(format!("JSON encode error: {e}")))?;
-        stdin.write_all(&payload)?;
+        stdin.write_all(&invocation.stdin)?;
     }
 
     let output = child.wait_with_output()?;
     if !output.status.success() {
-        let msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(InferenceError::WorkerError {
-            code: "api_http_error".to_string(),
-            message: if msg.is_empty() {
-                String::from_utf8_lossy(&output.stdout).trim().to_string()
-            } else {
-                msg
-            },
-        });
+        let failure = match output.status.code() {
+            Some(6 | 7) => ApiFailure::Offline,
+            Some(28) => ApiFailure::Timeout,
+            _ => ApiFailure::Other,
+        };
+        return Err(InferenceError::Api(failure));
     }
 
-    serde_json::from_slice::<Value>(&output.stdout)
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (body_text, status_text) = stdout.rsplit_once('\n').unwrap_or((&stdout, "0"));
+    let status: u16 = status_text.trim().parse().unwrap_or(0);
+    if !(200..300).contains(&status) {
+        return Err(InferenceError::Api(ApiFailure::from_status(status)));
+    }
+
+    serde_json::from_str::<Value>(body_text)
         .map_err(|e| InferenceError::Protocol(format!("Invalid API JSON: {e}")))
 }
 
@@ -492,4 +618,59 @@ fn extract_text(provider: ApiProvider, v: &Value) -> Result<String, InferenceErr
     };
     text.map(|s| s.trim().to_string())
         .ok_or_else(|| InferenceError::Protocol("API response missing generated text".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "sk-test-SECRET-1234567890";
+
+    #[test]
+    fn curl_command_line_never_contains_the_key_or_the_text() {
+        let body = json!({ "messages": [{ "role": "user", "content": "private sentence here" }] });
+        let headers = [("Authorization", format!("Bearer {SECRET}"))];
+        let inv = build_curl_invocation("https://api.example.com/v1/chat", &headers, &body)
+            .expect("build");
+        let argv = inv.args.join(" ");
+        assert!(!argv.contains(SECRET));
+        assert!(!argv.contains("private sentence"));
+        assert_eq!(inv.args, ["--config", "-"]);
+
+        let stdin = String::from_utf8(inv.stdin.to_vec()).expect("utf8");
+        assert!(stdin.contains(&format!("Bearer {SECRET}")));
+        assert!(stdin.contains("private sentence here"));
+    }
+
+    #[test]
+    fn config_escape_blocks_header_and_option_injection() {
+        let evil = "x\"\nurl = \"https://evil.example\"\n";
+        let escaped = curl_config_escape(evil);
+        assert!(!escaped.contains('\n'));
+        assert!(!escaped.contains("\"\n"));
+        assert_eq!(curl_config_escape("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn endpoints_must_be_https_or_loopback() {
+        assert!(validate_endpoint("https://api.openai.com/v1").is_ok());
+        assert!(validate_endpoint("http://localhost:11434/v1").is_ok());
+        assert!(validate_endpoint("http://127.0.0.1:8080/v1").is_ok());
+        assert!(validate_endpoint("http://api.example.com/v1").is_err());
+        assert!(validate_endpoint("http://localhost.evil.com/v1").is_err());
+        assert!(validate_endpoint("ftp://x").is_err());
+    }
+
+    #[test]
+    fn debug_output_redacts_the_key() {
+        let cfg = ApiConfig::new(ApiProvider::OpenAi, SECRET, "");
+        assert!(!format!("{cfg:?}").contains(SECRET));
+    }
+
+    #[test]
+    fn http_statuses_map_to_failures() {
+        assert_eq!(ApiFailure::from_status(401), ApiFailure::KeyRejected);
+        assert_eq!(ApiFailure::from_status(429), ApiFailure::RateLimited);
+        assert_eq!(ApiFailure::from_status(503), ApiFailure::Server);
+    }
 }

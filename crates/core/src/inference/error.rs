@@ -37,4 +37,60 @@ pub enum InferenceError {
     /// Malformed JSON line from the worker.
     #[error("Malformed worker message: {0}")]
     Protocol(String),
+
+    /// A third-party API request failed.
+    #[error("{0}")]
+    Api(ApiFailure),
+}
+
+/// Why a third-party API request failed. Messages are safe to show to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ApiFailure {
+    /// No network or the host could not be reached.
+    #[error("Can't reach the API. Check your connection.")]
+    Offline,
+    /// The request took too long.
+    #[error("The API took too long to answer.")]
+    Timeout,
+    /// The provider is rate limiting requests.
+    #[error("The API is rate limiting requests. Try again in a moment.")]
+    RateLimited,
+    /// The key was refused (401/403).
+    #[error("The API key was rejected.")]
+    KeyRejected,
+    /// The provider failed (5xx).
+    #[error("The API had a problem. Try again later.")]
+    Server,
+    /// The endpoint address is not allowed (must be https, or http on this PC).
+    #[error("The API address must start with https://.")]
+    InsecureUrl,
+    /// Anything else.
+    #[error("The API request failed.")]
+    Other,
+}
+
+impl ApiFailure {
+    /// Maps an HTTP status code to a failure kind.
+    pub fn from_status(status: u16) -> Self {
+        match status {
+            401 | 403 => Self::KeyRejected,
+            408 => Self::Timeout,
+            429 => Self::RateLimited,
+            500..=599 => Self::Server,
+            _ => Self::Other,
+        }
+    }
+
+    /// Short label for the pill.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Offline => "API unreachable",
+            Self::Timeout => "API timed out",
+            Self::RateLimited => "Rate limited · pausing",
+            Self::KeyRejected => "API key rejected",
+            Self::Server => "API unavailable",
+            Self::InsecureUrl => "API address not allowed",
+            Self::Other => "API error",
+        }
+    }
 }

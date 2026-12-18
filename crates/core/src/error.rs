@@ -7,7 +7,7 @@ use crate::bridge::BridgeError;
 use crate::cache::{CacheError, CryptoError};
 use crate::db::DbError;
 use crate::hardware::HardwareError;
-use crate::inference::InferenceError;
+use crate::inference::{ApiFailure, InferenceError};
 use crate::models::ModelError;
 use crate::secret_vault::VaultError;
 use crate::settings::SettingsError;
@@ -198,6 +198,11 @@ fn inference_message(err: &InferenceError) -> UserMessage {
             "Worker protocol error",
             format!("Received an unexpected response from the model worker: {reason}"),
             true,
+        ),
+        InferenceError::Api(failure) => UserMessage::new(
+            failure.short_label(),
+            failure.to_string(),
+            !matches!(failure, ApiFailure::InsecureUrl),
         ),
     }
 }
