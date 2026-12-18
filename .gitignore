@@ -20,10 +20,11 @@ dist/
 logs/
 *.log
 
-# Local planning, architecture, and research docs
+# Local planning and research notes (kept private). Only the public design doc ships.
 plan.md
 todo.md
-docs/
+docs/*
+!docs/design-plan.md
 
 # Secrets
 .env
