@@ -115,7 +115,7 @@ pub fn view_for(status: &AutoStatus) -> PillView {
 
 /// Logical size `(width, height)` of the pill for a view (or the hover state of rest).
 pub fn size_for(mode: &str, label: &str, action: &str, hover: bool, cloud: bool) -> (f32, f32) {
-    const CHAR: f32 = 6.9;
+    const CHAR: f32 = 7.1;
     if mode == "idle" {
         return if hover {
             (
@@ -208,6 +208,7 @@ pub struct PillUi {
     view: PillView,
     hover: bool,
     window_size: (f32, f32),
+    home: (i32, i32),
     gate: SoundGate,
     reduced_motion: bool,
     fullscreen: bool,
@@ -334,6 +335,7 @@ pub fn install(
         view: PillView::idle(),
         hover: false,
         window_size: (36.0, 10.0),
+        home: (0, 0),
         gate: SoundGate::default(),
         reduced_motion: shell::prefers_reduced_motion(),
         fullscreen: false,
@@ -488,8 +490,7 @@ impl PillUi {
     // ---- placement ----------------------------------------------------------------------
 
     fn current_work_area(&self) -> (i32, i32, i32, i32) {
-        let pos = self.pill.window().position();
-        shell::work_area_at(pos.x, pos.y).unwrap_or((0, 0, 1920, 1040))
+        shell::work_area_at(self.home.0, self.home.1).unwrap_or((0, 0, 1920, 1040))
     }
 
     fn place_home(&mut self) {
@@ -506,6 +507,22 @@ impl PillUi {
         let x = work.0 + ((work.2 - size.0).max(0) as f32 * fx) as i32;
         let y = work.1 + ((work.3 - size.1).max(0) as f32 * fy) as i32
             - if fy >= 0.99 { EDGE_MARGIN } else { 0 };
+        self.home = (x, y);
+        self.apply_position(size);
+    }
+
+    /// Puts the window at its home spot, pulled inside the work area for a window of `size`.
+    /// Home is never overwritten by the pull, so the pill returns when it shrinks again.
+    fn apply_position(&self, size: (i32, i32)) {
+        let work = self.current_work_area();
+        let x = self
+            .home
+            .0
+            .clamp(work.0, (work.0 + work.2 - size.0).max(work.0));
+        let y = self
+            .home
+            .1
+            .clamp(work.1, (work.1 + work.3 - size.1).max(work.1));
         self.pill.window().set_position(PhysicalPosition::new(x, y));
     }
 
@@ -525,11 +542,13 @@ impl PillUi {
     }
 
     fn drop_here(&mut self) {
-        let work = self.current_work_area();
         let pos = self.pill.window().position();
+        self.home = (pos.x, pos.y);
+        let work = self.current_work_area();
         let size = self.physical_size(self.window_size);
         let ((x, y), (fx, fy)) = snap((pos.x, pos.y), size, work);
-        self.pill.window().set_position(PhysicalPosition::new(x, y));
+        self.home = (x, y);
+        self.apply_position(size);
         if let Err(err) = self
             .state
             .prefs
@@ -550,38 +569,21 @@ impl PillUi {
                 p.pill
                     .window()
                     .set_size(LogicalSize::new(p.window_size.0, p.window_size.1));
-                p.keep_on_screen();
+                p.apply_position(p.physical_size(p.window_size));
             });
         };
         if grow || immediate || self.reduced_motion {
             self.shrink.stop();
             // Grow the window first so the morph has room.
-            self.pill
-                .window()
-                .set_size(LogicalSize::new(logical.0.max(cur_w), logical.1.max(cur_h)));
+            let big = (logical.0.max(cur_w), logical.1.max(cur_h));
+            self.pill.window().set_size(LogicalSize::new(big.0, big.1));
+            self.apply_position(self.physical_size(big));
             if !grow || immediate || self.reduced_motion {
                 apply();
             }
         } else {
             self.shrink
                 .start(TimerMode::SingleShot, SHRINK_DELAY, apply);
-        }
-        self.keep_on_screen();
-    }
-
-    fn keep_on_screen(&self) {
-        let work = self.current_work_area();
-        let win = self.pill.window();
-        let pos = win.position();
-        let size = win.size();
-        let x = pos
-            .x
-            .clamp(work.0, (work.0 + work.2 - size.width as i32).max(work.0));
-        let y = pos
-            .y
-            .clamp(work.1, (work.1 + work.3 - size.height as i32).max(work.1));
-        if (x, y) != (pos.x, pos.y) {
-            win.set_position(PhysicalPosition::new(x, y));
         }
     }
 

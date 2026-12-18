@@ -68,7 +68,8 @@ export component PillWindow inherits Window {
         width: root.pill-w;
         height: root.pill-h;
         border-radius: self.height / 2;
-        background: root.compact ? transparent : Palette.glass;
+        // At rest the thread sits on a faint glass capsule so it reads on light and dark pages.
+        background: root.compact ? Palette.glass.with-alpha(0.55) : Palette.glass;
         border-width: root.compact ? 0px : 1px;
         border-color: Palette.glass-edge;
         opacity: root.dimmed ? 0.35 : 1.0;
@@ -111,13 +112,12 @@ export component PillWindow inherits Window {
             spacing: 8px;
             alignment: start;
 
-            StitchDots {
+            if root.mode == "working" || root.mode == "done": StitchDots {
                 y: (parent.height - self.height) / 2;
                 count: 4;
                 lit: root.mode == "working" ? (root.tick - (root.tick / 5) * 5) + 1 : 4;
                 dot: 3px;
                 gap: 2px;
-                visible: root.mode == "working" || root.mode == "done";
             }
 
             Text {
