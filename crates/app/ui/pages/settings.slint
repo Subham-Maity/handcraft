@@ -15,6 +15,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> api-status-text: "Local model mode";
     in property <string> api-recommendation: "";
     in-out property <bool> auto-enabled: true;
+    in-out property <float> auto-pause-sec: 5.0;
     in-out property <bool> api-auto-opt-in: false;
     in-out property <bool> api-all-apps: false;
     in-out property <string> api-allowed-apps: "";
@@ -226,6 +227,25 @@ export component SettingsPage inherits Rectangle {
                     toggled => { root.dirty = true; }
                 }
 
+                HorizontalLayout {
+                    spacing: Space.s8;
+                    Text {
+                        text: "Fix after I stop typing for: " + (Math.round(root.auto-pause-sec * 2) / 2) + " s";
+                        font-family: Palette.font-ui;
+                        font-size: Type.caption;
+                        color: Palette.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 1.5;
+                        maximum: 10.0;
+                        step: 0.5;
+                        enabled: root.auto-enabled;
+                        value <=> root.auto-pause-sec;
+                        released(v) => { root.dirty = true; }
+                    }
+                }
+
                 CheckBox {
                     text: "Let auto mode send sentences to my API provider";
                     enabled: root.api-connected;
@@ -303,7 +323,7 @@ export component SettingsPage inherits Rectangle {
                 }
 
                 CheckBox {
-                    text: "Hide the pill completely (Ctrl+Alt+H brings it back)";
+                    text: "Hide the pill when nothing is happening (Ctrl+Alt+H)";
                     checked <=> root.pill-hidden;
                     toggled => { root.dirty = true; }
                 }

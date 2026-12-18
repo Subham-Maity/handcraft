@@ -6,6 +6,7 @@ use crate::autofix::AppRules;
 use crate::settings::{SettingsError, SettingsStore};
 
 const K_AUTO: &str = "auto.enabled";
+const K_AUTO_PAUSE_MS: &str = "auto.pause_ms";
 const K_API_OPT_IN: &str = "auto.api_opt_in";
 const K_API_ALL: &str = "auto.api_all_apps";
 const K_API_ALLOWED: &str = "auto.api_allowed";
@@ -19,6 +20,9 @@ const K_POS_PREFIX: &str = "pill.pos.";
 
 /// Default sound volume on a 0-100 scale.
 pub const DEFAULT_VOLUME: u8 = 50;
+
+/// Default auto-fix pause duration in milliseconds.
+pub const DEFAULT_AUTO_PAUSE_MS: u32 = 5_000;
 
 /// Accent colour preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +81,8 @@ impl Accent {
 pub struct Prefs {
     /// Auto mode on or off.
     pub auto_enabled: bool,
+    /// Quiet time (ms) before auto mode checks the text box (1500-10000).
+    pub auto_pause_ms: u32,
     /// The person agreed that auto mode may send sentences to their API provider.
     pub api_auto_opt_in: bool,
     /// Per-app rules.
@@ -97,6 +103,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             auto_enabled: true,
+            auto_pause_ms: DEFAULT_AUTO_PAUSE_MS,
             api_auto_opt_in: false,
             rules: AppRules::default(),
             sound_enabled: true,
@@ -136,6 +143,11 @@ impl PrefsStore {
         let d = Prefs::default();
         Ok(Prefs {
             auto_enabled: parse_bool(self.settings.get(K_AUTO)?, d.auto_enabled),
+            auto_pause_ms: self
+                .settings
+                .get(K_AUTO_PAUSE_MS)?
+                .and_then(|v| v.parse::<u32>().ok())
+                .map_or(d.auto_pause_ms, |v| v.clamp(1_500, 10_000)),
             api_auto_opt_in: parse_bool(self.settings.get(K_API_OPT_IN)?, d.api_auto_opt_in),
             rules: AppRules {
                 blocked: AppRules::parse_list(&self.settings.get(K_BLOCKED)?.unwrap_or_default()),
@@ -159,6 +171,10 @@ impl PrefsStore {
     /// Writes every preference.
     pub fn save(&self, p: &Prefs) -> Result<(), SettingsError> {
         self.settings.set(K_AUTO, bool_str(p.auto_enabled))?;
+        self.settings.set(
+            K_AUTO_PAUSE_MS,
+            &p.auto_pause_ms.clamp(1_500, 10_000).to_string(),
+        )?;
         self.settings
             .set(K_API_OPT_IN, bool_str(p.api_auto_opt_in))?;
         self.settings

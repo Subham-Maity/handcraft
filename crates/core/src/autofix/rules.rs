@@ -109,6 +109,13 @@ pub enum AutoStatus {
     CantEdit(&'static str),
     /// The engine failed, with a short label.
     EngineProblem(&'static str),
+    /// An API provider failed, with the provider name and failure kind.
+    ApiProblem {
+        /// Human-readable provider name (e.g. `"DeepSeek"`).
+        provider: &'static str,
+        /// Failure category.
+        kind: ApiFailure,
+    },
 }
 
 impl AutoStatus {
@@ -127,6 +134,15 @@ impl AutoStatus {
             Self::NeedsSetup => "Pick a model or connect an API to start".to_string(),
             Self::CantEdit(reason) => format!("Can't edit here · {reason}"),
             Self::EngineProblem(label) => (*label).to_string(),
+            Self::ApiProblem { provider, kind } => match kind {
+                ApiFailure::KeyRejected => format!("{provider} key rejected"),
+                ApiFailure::Offline => "Offline".to_string(),
+                ApiFailure::RateLimited => "Rate limited · retrying soon".to_string(),
+                ApiFailure::Timeout => format!("{provider} is slow · timed out"),
+                ApiFailure::Server => format!("{provider} unavailable"),
+                ApiFailure::InsecureUrl => format!("{provider} address not allowed"),
+                ApiFailure::Other => format!("{provider} error"),
+            },
         }
     }
 

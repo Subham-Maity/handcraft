@@ -28,6 +28,7 @@ export component MainWindow inherits Window {
     in property <string> api-recommendation: "";
     in-out property <[ToastMessage]> toasts: [];
     in-out property <bool> auto-enabled: true;
+    in-out property <float> auto-pause-sec: 5.0;
     in-out property <bool> api-auto-opt-in: false;
     in-out property <bool> api-all-apps: false;
     in-out property <string> api-allowed-apps: "";
@@ -176,6 +177,7 @@ export component MainWindow inherits Window {
             api-status-text: root.api-status-text;
             api-recommendation: root.api-recommendation;
             auto-enabled <=> root.auto-enabled;
+            auto-pause-sec <=> root.auto-pause-sec;
             api-auto-opt-in <=> root.api-auto-opt-in;
             api-all-apps <=> root.api-all-apps;
             api-allowed-apps <=> root.api-allowed-apps;

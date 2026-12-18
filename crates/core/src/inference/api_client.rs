@@ -394,7 +394,13 @@ fn format_prompt(action: &PromptAction, segments: &[TextSegment]) -> (String, St
 
     let system = match action {
         PromptAction::Fix => {
-            "Fix spelling, grammar, and punctuation. Return only the corrected text."
+            "You are a spelling and grammar corrector.\n\
+             Correct typos, spelling, grammar, capitalization and punctuation in the user's text.\n\
+             Rules:\n\
+             - Keep the author's words, meaning, tone and language. Do NOT rephrase, shorten, expand, or reorder.\n\
+             - Keep all line breaks, list markers, emojis, URLs, emails, @mentions, #tags, code and numbers exactly as written.\n\
+             - If the text is already correct, return it unchanged.\n\
+             - Output ONLY the corrected text. No quotes, no explanations, no preface."
         }
         PromptAction::Rewrite => {
             "Rewrite the user's text according to the instruction provided. \
@@ -406,6 +412,11 @@ fn format_prompt(action: &PromptAction, segments: &[TextSegment]) -> (String, St
         }
     };
     (system.to_string(), text)
+}
+
+fn supports_temperature(model: &str) -> bool {
+    let m = model.trim().to_ascii_lowercase();
+    !m.starts_with("o1") && !m.starts_with("o3") && !m.starts_with("o4") && !m.starts_with("gpt-5")
 }
 
 fn send_provider_request(
@@ -424,7 +435,7 @@ fn send_provider_request(
             let body = json!({
                 "systemInstruction": { "parts": [{ "text": system }] },
                 "contents": [{ "parts": [{ "text": user }] }],
-                "generationConfig": { "maxOutputTokens": max_tokens }
+                "generationConfig": { "maxOutputTokens": max_tokens, "temperature": 0 }
             });
             (url, vec![("x-goog-api-key", key.to_string())], body)
         }
@@ -432,6 +443,7 @@ fn send_provider_request(
             let body = json!({
                 "model": config.model,
                 "max_tokens": max_tokens,
+                "temperature": 0,
                 "system": system,
                 "messages": [{ "role": "user", "content": user }]
             });
@@ -466,14 +478,20 @@ fn send_provider_request(
                 }
                 _ => unreachable!(),
             };
-            let body = json!({
+            let mut body = json!({
                 "model": config.model,
                 "max_tokens": max_tokens,
+                "stream": false,
                 "messages": [
                     { "role": "system", "content": system },
                     { "role": "user", "content": user }
                 ]
             });
+            if supports_temperature(&config.model)
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("temperature".to_string(), json!(0));
+            }
             (url, vec![("Authorization", format!("Bearer {key}"))], body)
         }
     };
@@ -538,7 +556,7 @@ fn build_curl_invocation(
 
     let mut cfg = String::new();
     cfg.push_str("silent\nshow-error\n");
-    cfg.push_str("connect-timeout = 10\nmax-time = 60\n");
+    cfg.push_str("connect-timeout = 5\nmax-time = 60\ncompressed\nhttp2\n");
     if url.trim().to_ascii_lowercase().starts_with("https://") {
         cfg.push_str("proto = \"=https\"\nproto-redir = \"=https\"\n");
     }

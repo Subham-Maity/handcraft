@@ -15,7 +15,9 @@ use tokio::sync::mpsc;
 
 use crate::action::{Action, AssistRequest};
 use crate::assist::{AssistEvent, AssistRequestId, AssistService};
-use crate::bridge::{BridgeError, FieldSnapshot, ReplaceOutcome, ScreenRect, TextBridge};
+use crate::bridge::{
+    BridgeError, FieldSnapshot, ReplaceOutcome, ScreenRect, SnapshotScope, TextBridge,
+};
 use crate::engine_config::Readiness;
 use crate::inference::ApiFailure;
 use crate::prefs::Prefs;
@@ -23,7 +25,7 @@ use crate::text::UserText;
 
 use super::limiter::{Backoff, RateLimiter};
 use super::rules::{AutoStatus, Refusal};
-use super::sentence::{SentenceError, SentenceSpan, current_sentence, slice_utf16};
+use super::sentence::{SentenceError, SentenceSpan, diff_middle, slice_utf16, whole_text_span};
 use super::trust::{AutoDecision, decide};
 
 /// Longest time one auto request may take.
@@ -245,8 +247,8 @@ impl AutoFixController {
             return;
         }
 
-        // 3. Find the sentence just written.
-        let span = match current_sentence(snapshot.paragraph.expose(), snapshot.caret_utf16) {
+        // 3. Find the whole field text (capped).
+        let span = match whole_text_span(snapshot.paragraph.expose(), snapshot.caret_utf16) {
             Ok(s) => s,
             Err(SentenceError::Empty) => {
                 self.skip("sentence_empty");
@@ -322,12 +324,14 @@ impl AutoFixController {
         self.lock().active_request = Some(id);
 
         let mut result: Option<String> = None;
+        let mut quick: Option<String> = None;
         let mut not_english = false;
         let mut failure: Option<String> = None;
         let collect = async {
             while let Some(ev) = rx.recv().await {
                 match ev {
                     AssistEvent::NotEnglish => not_english = true,
+                    AssistEvent::QuickFix(Some(t)) => quick = Some(t),
                     AssistEvent::SuggestionReady { index: 0, text, .. } => result = Some(text),
                     AssistEvent::FromCache(v) => {
                         if let Some(first) = v.into_iter().next() {
@@ -372,7 +376,11 @@ impl AutoFixController {
             let kind = api_failure_from_message(&msg);
             if let Some(kind) = kind {
                 self.lock().backoff.on_failure(Instant::now(), kind);
-                self.emit(AutoStatus::from(kind), anchor);
+                let status = match &readiness {
+                    Readiness::Api { provider } => AutoStatus::ApiProblem { provider, kind },
+                    _ => AutoStatus::from(kind),
+                };
+                self.emit(status, anchor);
             } else {
                 // A local problem (for example low memory). Say so, but quietly.
                 self.emit(AutoStatus::EngineProblem("Couldn't check"), anchor);
@@ -381,7 +389,7 @@ impl AutoFixController {
         }
         self.lock().backoff.on_success();
 
-        let Some(fixed) = result else {
+        let Some(fixed) = result.or(quick) else {
             // The engine's answer failed validation. Say nothing rather than claim a result.
             self.skip("no_result");
             self.remember(&span.text);
@@ -485,15 +493,16 @@ impl AutoFixController {
         span: &SentenceSpan,
         replacement: &str,
     ) -> Result<ReplaceOutcome, BridgeError> {
-        // A caret inside the sentence would jump to its end after a paste: don't edit.
-        if snapshot.caret_utf16 < span.end_utf16 {
+        // A caret inside the sentence would jump to its end after a paste in paragraph scope.
+        if snapshot.scope == SnapshotScope::Paragraph && snapshot.caret_utf16 < span.end_utf16 {
             return Err(BridgeError::UnsupportedTarget(
                 "caret inside sentence".to_string(),
             ));
         }
-        // Take the whitespace between the sentence and the caret along, so the caret
-        // lands where the person left it.
-        let tail = if snapshot.caret_utf16 > span.end_utf16 {
+        // Take the whitespace between the sentence and the caret along for paragraph scope.
+        let tail = if snapshot.scope == SnapshotScope::Paragraph
+            && snapshot.caret_utf16 > span.end_utf16
+        {
             slice_utf16(
                 snapshot.paragraph.expose(),
                 span.end_utf16,
@@ -504,12 +513,16 @@ impl AutoFixController {
         } else {
             String::new()
         };
+        let (prefix_utf16, orig_mid, fixed_mid) = diff_middle(&span.text, replacement);
+        if orig_mid.is_empty() && fixed_mid.is_empty() && tail.is_empty() {
+            return Ok(ReplaceOutcome::Replaced);
+        }
         let bridge = Arc::clone(&self.deps.bridge);
         let snapshot = snapshot.clone();
-        let start = span.start_utf16;
-        let end = span.end_utf16 + tail.encode_utf16().count();
-        let expected = format!("{}{tail}", span.text);
-        let replacement = format!("{replacement}{tail}");
+        let start = span.start_utf16 + prefix_utf16;
+        let end = start + orig_mid.encode_utf16().count() + tail.encode_utf16().count();
+        let expected = format!("{orig_mid}{tail}");
+        let replacement = format!("{fixed_mid}{tail}");
         tokio::task::spawn_blocking(move || {
             bridge.replace_range(&snapshot, start, end, &expected, &replacement)
         })
@@ -624,6 +637,7 @@ mod tests {
                     selected_all: false,
                 },
                 process_name: self.process.clone(),
+                scope: SnapshotScope::Document,
                 paragraph: UserText::new(text),
                 caret_utf16: caret,
                 anchor: None,
@@ -649,6 +663,7 @@ mod tests {
 
     enum Script {
         Ready(&'static str),
+        QuickFixOnly(&'static str),
         NotEnglish,
         Fail(ApiFailure),
     }
@@ -688,6 +703,7 @@ mod tests {
                     text: (*t).to_string(),
                     truncated: false,
                 }],
+                Script::QuickFixOnly(t) => vec![AssistEvent::QuickFix(Some((*t).to_string()))],
                 Script::NotEnglish => vec![AssistEvent::NotEnglish],
                 Script::Fail(f) => vec![AssistEvent::Error(f.to_string())],
             };
@@ -764,8 +780,8 @@ mod tests {
         assert_eq!(
             r.bridge.replaced.lock().expect("l").as_slice(),
             [(
-                "i recieved your mesage yesterday. ".to_string(),
-                "I received your message yesterday. ".to_string()
+                "i recieved your mesage".to_string(),
+                "I received your message".to_string()
             )]
         );
         assert_eq!(
@@ -927,7 +943,14 @@ mod tests {
         r.controller.on_pause().await;
         assert_eq!(
             r.statuses.lock().expect("l").last(),
-            Some(&AutoStatus::EngineProblem("Rate limited · pausing"))
+            Some(&AutoStatus::ApiProblem {
+                provider: "OpenAI",
+                kind: ApiFailure::RateLimited,
+            })
+        );
+        assert_eq!(
+            r.statuses.lock().expect("l").last().expect("s").label(),
+            "Rate limited · retrying soon"
         );
         // Immediately retrying is blocked by the back-off: no second request.
         let bridge2 = &r.bridge;
@@ -989,6 +1012,28 @@ mod tests {
         assert_eq!(
             api_failure_from_message("No model is selected or loaded."),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn quick_fix_fallback_replaces_text() {
+        let r = rig(
+            StubBridge::new(TYPO),
+            StubAssist::new(Script::QuickFixOnly("I received your message yesterday.")),
+            local(),
+            Prefs::default(),
+        );
+        r.controller.on_pause().await;
+        assert_eq!(
+            r.bridge.replaced.lock().expect("l").as_slice(),
+            [(
+                "i recieved your mesage".to_string(),
+                "I received your message".to_string()
+            )]
+        );
+        assert_eq!(
+            r.statuses.lock().expect("l").last(),
+            Some(&AutoStatus::Fixed { words: 3 })
         );
     }
 }

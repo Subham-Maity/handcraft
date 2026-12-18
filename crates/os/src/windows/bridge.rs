@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use handcraft_core::bridge::{
     BridgeError, CaptureMethod, CaptureTarget, CapturedText, CopyReason, FieldSnapshot,
-    ReplaceOutcome, TextBridge,
+    ReplaceOutcome, SnapshotScope, TextBridge,
 };
 use handcraft_core::text::UserText;
 use tracing::warn;
@@ -26,7 +26,7 @@ use super::input::{
 };
 use super::uia::{
     UiaFocusInfo, focused_runtime_id_matches, init_uiautomation, inspect_focused,
-    select_in_paragraph, snapshot_paragraph,
+    select_in_document, select_in_paragraph, snapshot_document_with_scope, snapshot_paragraph,
 };
 
 const DEFAULT_PASTE_SETTLE: Duration = Duration::from_millis(150);
@@ -76,6 +76,7 @@ impl WindowsTextBridge {
 
     /// Spawns the `hc-bridge` COM MTA thread with a custom paste settle delay (used by the bridge probe).
     pub fn with_paste_settle(paste_settle: Duration) -> Result<Self, BridgeError> {
+        activity::start_keyboard_idle_hook();
         let (tx, rx) = mpsc::channel::<BridgeJob>();
         let (init_tx, init_rx) = mpsc::channel::<Result<(), BridgeError>>();
 
@@ -174,7 +175,7 @@ impl TextBridge for WindowsTextBridge {
     }
 
     fn idle_millis(&self) -> Option<u64> {
-        activity::idle_millis()
+        activity::keyboard_idle_millis().or_else(activity::idle_millis)
     }
 
     fn copy_to_clipboard(&self, text: &str) -> Result<(), BridgeError> {
@@ -464,7 +465,10 @@ fn handle_snapshot(uia: &uiautomation::UIAutomation) -> Result<FieldSnapshot, Br
         return Err(BridgeError::PasswordField);
     }
 
-    let info = snapshot_paragraph(uia)?;
+    let (info, scope) = match snapshot_document_with_scope(uia) {
+        Ok(res) => res,
+        Err(_) => (snapshot_paragraph(uia)?, SnapshotScope::Paragraph),
+    };
     let process_name = activity::process_name(pid).unwrap_or_default();
     let anchor = gui_caret_rect(hwnd).or(info.anchor);
     Ok(FieldSnapshot {
@@ -475,6 +479,7 @@ fn handle_snapshot(uia: &uiautomation::UIAutomation) -> Result<FieldSnapshot, Br
             selected_all: false,
         },
         process_name,
+        scope,
         paragraph: UserText::new(info.paragraph),
         caret_utf16: info.caret_utf16,
         anchor,
@@ -503,7 +508,12 @@ fn handle_replace_range(
         return Err(BridgeError::Stale);
     }
 
-    select_in_paragraph(uia, snapshot.paragraph.expose(), start, end, expected)?;
+    match snapshot.scope {
+        SnapshotScope::Document => select_in_document(uia, start, end, expected)?,
+        SnapshotScope::Paragraph => {
+            select_in_paragraph(uia, snapshot.paragraph.expose(), start, end, expected)?;
+        }
+    }
 
     // Paste over the selection so the app's own undo (Ctrl+Z) restores the old text.
     wait_for_modifiers_release();

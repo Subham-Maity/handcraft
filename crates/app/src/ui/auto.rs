@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use handcraft_core::assist::AssistService;
-use handcraft_core::autofix::DEFAULT_PAUSE;
+use handcraft_core::autofix::pause::{self, SHORT_PAUSE};
 use handcraft_core::autofix::{AutoDeps, AutoFixController, AutoStatus, PauseDetector, PauseEvent};
 use handcraft_core::inference::{EngineStatus, RuntimeParams};
 use handcraft_core::prefs::Prefs;
@@ -101,7 +101,11 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
         };
-        match detector.observe(Duration::from_millis(idle), DEFAULT_PAUSE) {
+        let long_pause = Duration::from_millis(u64::from(
+            state.prefs_now().auto_pause_ms.clamp(1_500, 10_000),
+        ));
+        let idle_dur = Duration::from_millis(idle);
+        match detector.observe(idle_dur, long_pause) {
             PauseEvent::Active => {
                 controller.on_activity();
                 if !typing {
@@ -109,13 +113,22 @@ async fn poll_typing(state: Arc<AppState>, controller: Arc<AutoFixController>) {
                     pill::post_typing(true);
                 }
             }
+            PauseEvent::ShortPause => {
+                typing = false;
+                pill::post_typing(false);
+                pill::post_countdown(pause::progress(idle_dur, long_pause));
+            }
             PauseEvent::Paused => {
                 typing = false;
                 pill::post_typing(false);
                 let c = Arc::clone(&controller);
                 tokio::spawn(async move { c.on_pause().await });
             }
-            PauseEvent::Quiet => {}
+            PauseEvent::Quiet => {
+                if detector.is_pending() && idle_dur >= SHORT_PAUSE && idle_dur < long_pause {
+                    pill::post_countdown(pause::progress(idle_dur, long_pause));
+                }
+            }
         }
     }
 }
@@ -223,6 +236,7 @@ pub fn push_prefs(weak: &Weak<MainWindow>, prefs: &Prefs) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = weak.upgrade() {
             win.set_auto_enabled(prefs.auto_enabled);
+            win.set_auto_pause_sec(prefs.auto_pause_ms as f32 / 1000.0);
             win.set_api_auto_opt_in(prefs.api_auto_opt_in);
             win.set_api_all_apps(prefs.rules.api_all_apps);
             win.set_api_allowed_apps(prefs.rules.api_allowed.join(", ").into());
@@ -240,6 +254,9 @@ pub fn prefs_from_window(win: &MainWindow, current: &Prefs) -> Prefs {
     use handcraft_core::autofix::AppRules;
     let mut p = current.clone();
     p.auto_enabled = win.get_auto_enabled();
+    p.auto_pause_ms = (win.get_auto_pause_sec() * 1000.0)
+        .round()
+        .clamp(1_500.0, 10_000.0) as u32;
     p.api_auto_opt_in = win.get_api_auto_opt_in();
     p.rules.api_all_apps = win.get_api_all_apps();
     p.rules.api_allowed = AppRules::parse_list(win.get_api_allowed_apps().as_str());

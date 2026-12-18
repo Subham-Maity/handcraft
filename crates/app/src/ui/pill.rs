@@ -80,11 +80,14 @@ pub fn view_for(status: &AutoStatus) -> PillView {
             action: "",
             dwell: Some(ms(1400)),
         },
-        AutoStatus::Suggestion { .. } => PillView {
+        AutoStatus::Suggestion { words } => PillView {
             mode: "suggest",
-            label,
-            action: "Accept",
-            dwell: Some(ms(6000)),
+            label: match words {
+                1 => "1 fix ready · Tab to apply".to_string(),
+                n => format!("{n} fixes ready · Tab to apply"),
+            },
+            action: "Apply",
+            dwell: Some(ms(12_000)),
         },
         AutoStatus::SkippedNotEnglish => PillView {
             mode: "info",
@@ -104,7 +107,7 @@ pub fn view_for(status: &AutoStatus) -> PillView {
             action: "",
             dwell: Some(ms(3000)),
         },
-        AutoStatus::EngineProblem(_) => PillView {
+        AutoStatus::EngineProblem(_) | AutoStatus::ApiProblem { .. } => PillView {
             mode: "error",
             label,
             action: "",
@@ -282,6 +285,9 @@ pub fn post_typing(typing: bool) {
     on_ui(move |p| p.set_typing(typing));
 }
 
+/// Updates the countdown ring progress (0.0..=1.0).
+pub fn post_countdown(_progress: f32) {}
+
 /// Sends fresh preferences (and the engine kind) to the pill.
 pub fn post_prefs(prefs: Prefs, cloud: bool, needs_setup: bool) {
     on_ui(move |p| p.set_prefs(prefs, cloud, needs_setup));
@@ -442,7 +448,7 @@ impl PillUi {
     }
 
     fn visible_allowed(&self) -> bool {
-        !self.prefs.pill_hidden && !self.fullscreen
+        (!self.prefs.pill_hidden || self.view.mode != "idle") && !self.fullscreen
     }
 
     fn refresh_visibility(&mut self) {
@@ -602,6 +608,7 @@ impl PillUi {
         self.revert.stop();
         self.working_since = None;
         self.view = PillView::idle();
+        self.refresh_visibility();
         let label = rest_label(&self.prefs, self.cloud, self.needs_setup);
         self.pill.set_mode("idle".into());
         self.pill.set_label("".into());
@@ -612,12 +619,13 @@ impl PillUi {
     }
 
     fn show_view(&mut self, view: PillView, anchor: Option<ScreenRect>) {
-        if !self.visible_allowed() {
-            self.view = view;
-            return;
-        }
         if view.mode == "idle" {
             self.show_rest();
+            return;
+        }
+        self.view = view.clone();
+        self.refresh_visibility();
+        if !self.visible_allowed() {
             return;
         }
         self.revert.stop();
@@ -634,7 +642,6 @@ impl PillUi {
                 with_pill(|p| p.show_rest());
             });
         }
-        self.view = view;
     }
 
     /// Moves the pill out of the way when the text caret is under it.
@@ -681,7 +688,6 @@ impl PillUi {
                 self.play_fix(*words);
             }
             AutoStatus::Suggestion { .. } => {
-                self.play(Cue::Soft, true);
                 self.rt.send(AppCommand::SuggestionVisible(true));
             }
             AutoStatus::Idle
@@ -691,7 +697,8 @@ impl PillUi {
             | AutoStatus::WakingUp
             | AutoStatus::NeedsSetup
             | AutoStatus::CantEdit(_)
-            | AutoStatus::EngineProblem(_) => {}
+            | AutoStatus::EngineProblem(_)
+            | AutoStatus::ApiProblem { .. } => {}
         }
         if !matches!(status, AutoStatus::Suggestion { .. }) {
             self.rt.send(AppCommand::SuggestionVisible(false));
@@ -701,7 +708,7 @@ impl PillUi {
     fn action_clicked(&mut self) {
         match self.view.action {
             "Undo" => self.rt.send(AppCommand::UndoAuto),
-            "Accept" => self.rt.send(AppCommand::AcceptSuggestion),
+            "Accept" | "Apply" => self.rt.send(AppCommand::AcceptSuggestion),
             "Set up" => {
                 self.open_setup();
             }

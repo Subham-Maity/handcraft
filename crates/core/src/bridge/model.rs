@@ -83,6 +83,15 @@ pub enum ReplaceOutcome {
     },
 }
 
+/// Whether a [`FieldSnapshot`] was captured from the paragraph at the caret or the whole document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotScope {
+    /// Only the paragraph containing the caret.
+    Paragraph,
+    /// The entire text control document.
+    Document,
+}
+
 /// What the focused text control holds around the caret, read silently (no clipboard, no keys).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldSnapshot {
@@ -90,6 +99,8 @@ pub struct FieldSnapshot {
     pub target: CaptureTarget,
     /// Lower-case executable name of the owning process (for example `notepad.exe`).
     pub process_name: String,
+    /// Whether `paragraph` holds the whole document or only the caret paragraph.
+    pub scope: SnapshotScope,
     /// The paragraph containing the caret.
     pub paragraph: UserText,
     /// Caret offset inside `paragraph`, counted in UTF-16 code units.
