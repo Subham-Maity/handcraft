@@ -28,9 +28,22 @@ pub enum AppCommand {
     ConnectApi {
         /// Provider index from the Settings UI ComboBox.
         provider_index: i32,
+        /// Custom OpenAI-compatible base URL (when provider_index == 6).
+        base_url: String,
         /// Secret API key.
         api_key: String,
-        /// Optional model override.
+        /// Model identifier.
+        model: String,
+    },
+    /// Tests a third-party API key and endpoint without switching modes.
+    TestApi {
+        /// Provider index from the Settings UI ComboBox.
+        provider_index: i32,
+        /// Custom OpenAI-compatible base URL (when provider_index == 6).
+        base_url: String,
+        /// Secret API key.
+        api_key: String,
+        /// Model identifier.
         model: String,
     },
     /// Disconnects the third-party API provider and returns to local mode.

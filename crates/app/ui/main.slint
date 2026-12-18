@@ -15,14 +15,17 @@ export component MainWindow inherits Window {
     in-out property <bool> run-on-startup: false;
     in property <string> app-version: "0.1.0";
     in-out property <int> api-provider-index: 0;
+    in-out property <string> api-base-url: "";
     in-out property <string> api-key: "";
+    in-out property <int> api-model-index: 0;
     in-out property <string> api-model: "";
     in property <bool> api-connected: false;
     in property <string> api-status-text: "Local model mode";
     in property <string> api-recommendation: "";
     in-out property <[ToastMessage]> toasts: [];
     callback toggle-run-on-startup(bool);
-    callback connect-api(int, string, string);
+    callback connect-api(int, string, string, string);
+    callback test-api(int, string, string, string);
     callback disconnect-api();
     callback recommend-local-via-api();
 
@@ -142,7 +145,9 @@ export component MainWindow inherits Window {
             run-on-startup <=> root.run-on-startup;
             app-version: root.app-version;
             api-provider-index <=> root.api-provider-index;
+            api-base-url <=> root.api-base-url;
             api-key <=> root.api-key;
+            api-model-index <=> root.api-model-index;
             api-model <=> root.api-model;
             api-connected: root.api-connected;
             api-status-text: root.api-status-text;
@@ -150,8 +155,11 @@ export component MainWindow inherits Window {
             toggle-run-on-startup(enabled) => {
                 root.toggle-run-on-startup(enabled);
             }
-            connect-api(provider, key, model) => {
-                root.connect-api(provider, key, model);
+            connect-api(provider, base-url, key, model) => {
+                root.connect-api(provider, base-url, key, model);
+            }
+            test-api(provider, base-url, key, model) => {
+                root.test-api(provider, base-url, key, model);
             }
             disconnect-api() => {
                 root.disconnect-api();

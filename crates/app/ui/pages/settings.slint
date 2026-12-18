@@ -6,15 +6,35 @@ export component SettingsPage inherits Rectangle {
     in property <string> app-version: "0.1.0";
     in property <string> hotkey-label: "Ctrl+Alt+Space";
     in-out property <int> api-provider-index: 0;
+    in-out property <string> api-base-url: "";
     in-out property <string> api-key: "";
+    in-out property <int> api-model-index: 0;
     in-out property <string> api-model: "";
     in property <bool> api-connected: false;
     in property <string> api-status-text: "Local model mode";
     in property <string> api-recommendation: "";
     callback toggle-run-on-startup(bool);
-    callback connect-api(int, string, string);
+    callback connect-api(int, string, string, string);
+    callback test-api(int, string, string, string);
     callback disconnect-api();
     callback recommend-local-via-api();
+
+    pure function provider-models(idx: int) -> [string] {
+        if (idx == 0) { return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]; }
+        if (idx == 1) { return ["deepseek-chat", "deepseek-reasoner"]; }
+        if (idx == 2) { return ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"]; }
+        if (idx == 3) { return ["claude-3-5-haiku-latest", "claude-3-7-sonnet-latest"]; }
+        if (idx == 4) { return ["nvidia/llama-3.1-nemotron-70b-instruct", "nvidia/nemotron-mini-4b-instruct"]; }
+        if (idx == 5) { return ["grok-2-latest", "grok-3-mini"]; }
+        return [];
+    }
+
+    pure function selected-model-name() -> string {
+        if (root.api-provider-index == 6) {
+            return root.api-model;
+        }
+        return root.provider-models(root.api-provider-index)[root.api-model-index];
+    }
 
     background: transparent;
 
@@ -89,8 +109,11 @@ export component SettingsPage inherits Rectangle {
                 HorizontalLayout {
                     spacing: Space.s8;
                     ComboBox {
-                        model: ["Gemini", "DeepSeek", "OpenAI", "Claude", "Nemotron", "Grok"];
+                        model: ["Gemini", "DeepSeek", "OpenAI", "Claude", "Nemotron", "Grok", "Custom (OpenRouter / etc.)"];
                         current-index <=> root.api-provider-index;
+                        selected => {
+                            root.api-model-index = 0;
+                        }
                     }
                     LineEdit {
                         placeholder-text: "Paste API key...";
@@ -100,8 +123,18 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
 
-                LineEdit {
-                    placeholder-text: "Model override (optional, e.g. gemini-2.5-flash)";
+                if root.api-provider-index == 6 : LineEdit {
+                    placeholder-text: "Base URL (e.g. https://openrouter.ai/api/v1 or https://freemodel.in/v1)";
+                    text <=> root.api-base-url;
+                }
+
+                if root.api-provider-index != 6 : ComboBox {
+                    model: root.provider-models(root.api-provider-index);
+                    current-index <=> root.api-model-index;
+                }
+
+                if root.api-provider-index == 6 : LineEdit {
+                    placeholder-text: "Model name (e.g. openai/gpt-4o-mini)";
                     text <=> root.api-model;
                 }
 
@@ -113,8 +146,14 @@ export component SettingsPage inherits Rectangle {
                             if (root.api-connected) {
                                 root.disconnect-api();
                             } else {
-                                root.connect-api(root.api-provider-index, root.api-key, root.api-model);
+                                root.connect-api(root.api-provider-index, root.api-base-url, root.api-key, root.selected-model-name());
                             }
+                        }
+                    }
+                    Button {
+                        text: "Test API Key";
+                        clicked => {
+                            root.test-api(root.api-provider-index, root.api-base-url, root.api-key, root.selected-model-name());
                         }
                     }
                     Button {

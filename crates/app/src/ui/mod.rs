@@ -164,6 +164,7 @@ pub fn dispatch_command(
             AppCommand::Shutdown => {}
             AppCommand::ConnectApi {
                 provider_index,
+                base_url,
                 api_key,
                 model,
             } => {
@@ -174,9 +175,11 @@ pub fn dispatch_command(
                     3 => "Claude",
                     4 => "Nemotron",
                     5 => "Grok",
+                    6 => "Custom",
                     _ => "API",
                 };
                 let key_empty = api_key.trim().is_empty();
+                let url_missing = provider_index == 6 && base_url.trim().is_empty();
                 let model_label = if model.trim().is_empty() {
                     "default".to_string()
                 } else {
@@ -188,6 +191,9 @@ pub fn dispatch_command(
                         if key_empty {
                             win.set_api_connected(false);
                             win.set_api_status_text("Please enter an API key.".into());
+                        } else if url_missing {
+                            win.set_api_connected(false);
+                            win.set_api_status_text("Please enter a custom Base URL.".into());
                         } else {
                             win.set_api_connected(true);
                             win.set_api_status_text(
@@ -199,6 +205,56 @@ pub fn dispatch_command(
                         }
                     }
                 });
+            }
+            AppCommand::TestApi {
+                provider_index,
+                base_url,
+                api_key,
+                model,
+            } => {
+                use handcraft_core::inference::{ApiConfig, ApiInferenceEngine, ApiProvider};
+                let provider = match provider_index {
+                    0 => ApiProvider::Gemini,
+                    1 => ApiProvider::DeepSeek,
+                    2 => ApiProvider::OpenAi,
+                    3 => ApiProvider::Claude,
+                    4 => ApiProvider::Nemotron,
+                    5 => ApiProvider::Grok,
+                    _ => ApiProvider::Custom,
+                };
+                let weak = main_weak.clone();
+                if api_key.trim().is_empty() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = weak.upgrade() {
+                            win.set_api_status_text("Please enter an API key to test.".into());
+                        }
+                    });
+                } else if provider == ApiProvider::Custom && base_url.trim().is_empty() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = weak.upgrade() {
+                            win.set_api_status_text(
+                                "Please enter a custom Base URL to test.".into(),
+                            );
+                        }
+                    });
+                } else {
+                    let mut cfg = ApiConfig::new(provider, api_key, model);
+                    if provider == ApiProvider::Custom {
+                        cfg = cfg.with_base_url(base_url);
+                    }
+                    let engine = ApiInferenceEngine::new(cfg);
+                    let res = engine.test_connection().await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = weak.upgrade() {
+                            match res {
+                                Ok(_) => win.set_api_status_text("API key valid!".into()),
+                                Err(e) => {
+                                    win.set_api_status_text(format!("Test failed: {e}").into())
+                                }
+                            }
+                        }
+                    });
+                }
             }
             AppCommand::DisconnectApi => {
                 let weak = main_weak.clone();
@@ -321,9 +377,21 @@ fn wire_callbacks(window: &MainWindow, popup: &PopupWindow, rt: &Rc<BackgroundRu
     }
     {
         let rt = Rc::clone(rt);
-        window.on_connect_api(move |provider_index, api_key, model| {
+        window.on_connect_api(move |provider_index, base_url, api_key, model| {
             rt.send(AppCommand::ConnectApi {
                 provider_index,
+                base_url: base_url.to_string(),
+                api_key: api_key.to_string(),
+                model: model.to_string(),
+            });
+        });
+    }
+    {
+        let rt = Rc::clone(rt);
+        window.on_test_api(move |provider_index, base_url, api_key, model| {
+            rt.send(AppCommand::TestApi {
+                provider_index,
+                base_url: base_url.to_string(),
                 api_key: api_key.to_string(),
                 model: model.to_string(),
             });

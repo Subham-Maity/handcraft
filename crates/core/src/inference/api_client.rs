@@ -37,6 +37,8 @@ pub enum ApiProvider {
     Nemotron,
     /// xAI Grok (`api.x.ai`).
     Grok,
+    /// Custom OpenAI-compatible endpoint (e.g. OpenRouter, freemodel.in).
+    Custom,
 }
 
 impl ApiProvider {
@@ -49,6 +51,7 @@ impl ApiProvider {
             Self::Claude => "claude-3-5-haiku-latest",
             Self::Nemotron => "nvidia/llama-3.1-nemotron-70b-instruct",
             Self::Grok => "grok-2-latest",
+            Self::Custom => "gpt-4o-mini",
         }
     }
 
@@ -61,6 +64,7 @@ impl ApiProvider {
             Self::Claude => "Claude",
             Self::Nemotron => "Nemotron",
             Self::Grok => "Grok",
+            Self::Custom => "Custom",
         }
     }
 }
@@ -76,6 +80,8 @@ pub struct ApiConfig {
     pub api_key: Zeroizing<String>,
     /// Model identifier for the chosen provider.
     pub model: String,
+    /// Optional custom OpenAI-compatible base URL (for [`ApiProvider::Custom`]).
+    pub base_url: Option<String>,
 }
 
 impl std::fmt::Debug for ApiConfig {
@@ -105,7 +111,17 @@ impl ApiConfig {
             provider,
             api_key: Zeroizing::new(api_key.into()),
             model,
+            base_url: None,
         }
+    }
+
+    /// Sets a custom OpenAI-compatible base URL (e.g. `https://openrouter.ai/api/v1`).
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        let u = base_url.into();
+        if !u.trim().is_empty() {
+            self.base_url = Some(u.trim().trim_end_matches('/').to_string());
+        }
+        self
     }
 }
 
@@ -119,6 +135,11 @@ impl ApiInferenceEngine {
     /// Creates a new API engine.
     pub fn new(config: ApiConfig) -> Self {
         Self { config }
+    }
+
+    /// Sends a minimal test prompt to verify the API key and endpoint.
+    pub async fn test_connection(&self) -> Result<String, InferenceError> {
+        self.call_chat("Reply with OK.", "ping", 16).await
     }
 
     /// Asks the connected API model to recommend the best low-RAM local GGUF model
@@ -374,12 +395,26 @@ fn send_provider_request(
                 body,
             )
         }
-        ApiProvider::DeepSeek | ApiProvider::OpenAi | ApiProvider::Nemotron | ApiProvider::Grok => {
+        ApiProvider::DeepSeek
+        | ApiProvider::OpenAi
+        | ApiProvider::Nemotron
+        | ApiProvider::Grok
+        | ApiProvider::Custom => {
             let url = match config.provider {
-                ApiProvider::DeepSeek => "https://api.deepseek.com/chat/completions",
-                ApiProvider::OpenAi => "https://api.openai.com/v1/chat/completions",
-                ApiProvider::Nemotron => "https://integrate.api.nvidia.com/v1/chat/completions",
-                ApiProvider::Grok => "https://api.x.ai/v1/chat/completions",
+                ApiProvider::DeepSeek => "https://api.deepseek.com/chat/completions".to_string(),
+                ApiProvider::OpenAi => "https://api.openai.com/v1/chat/completions".to_string(),
+                ApiProvider::Nemotron => {
+                    "https://integrate.api.nvidia.com/v1/chat/completions".to_string()
+                }
+                ApiProvider::Grok => "https://api.x.ai/v1/chat/completions".to_string(),
+                ApiProvider::Custom => {
+                    let base = config.base_url.as_deref().unwrap_or("");
+                    if base.ends_with("/chat/completions") {
+                        base.to_string()
+                    } else {
+                        format!("{}/chat/completions", base.trim_end_matches('/'))
+                    }
+                }
                 _ => unreachable!(),
             };
             let body = json!({
@@ -390,11 +425,7 @@ fn send_provider_request(
                     { "role": "user", "content": user }
                 ]
             });
-            (
-                url.to_string(),
-                vec![("Authorization", format!("Bearer {key}"))],
-                body,
-            )
+            (url, vec![("Authorization", format!("Bearer {key}"))], body)
         }
     };
 
@@ -453,9 +484,11 @@ fn extract_text(provider: ApiProvider, v: &Value) -> Result<String, InferenceErr
     let text = match provider {
         ApiProvider::Gemini => v["candidates"][0]["content"]["parts"][0]["text"].as_str(),
         ApiProvider::Claude => v["content"][0]["text"].as_str(),
-        ApiProvider::DeepSeek | ApiProvider::OpenAi | ApiProvider::Nemotron | ApiProvider::Grok => {
-            v["choices"][0]["message"]["content"].as_str()
-        }
+        ApiProvider::DeepSeek
+        | ApiProvider::OpenAi
+        | ApiProvider::Nemotron
+        | ApiProvider::Grok
+        | ApiProvider::Custom => v["choices"][0]["message"]["content"].as_str(),
     };
     text.map(|s| s.trim().to_string())
         .ok_or_else(|| InferenceError::Protocol("API response missing generated text".to_string()))
