@@ -1,4 +1,4 @@
-//! English-dominance language gate (plan §15.2, D14).
+//! English-dominance language gate.
 
 use unicode_script::{Script, UnicodeScript};
 
@@ -31,7 +31,7 @@ pub trait WordLookup: Send + Sync {
     }
 }
 
-/// `WordLookup` backed by `spellbook 0.4.2` and the SCOWL-based wooorm `en` dictionary (plan D13).
+/// `WordLookup` backed by `spellbook 0.4.2` and the SCOWL-based wooorm `en` dictionary.
 pub struct SpellbookWordLookup {
     dict: spellbook::Dictionary,
 }
@@ -65,7 +65,7 @@ impl WordLookup for SpellbookWordLookup {
     }
 }
 
-/// Pure English-dominance gate (plan §15.2).
+/// Pure English-dominance gate.
 pub fn language_gate(text: &UserText, words: &dyn WordLookup) -> TextLanguage {
     let raw = text.expose();
     if !has_enough_latin_letters(raw) {
@@ -104,6 +104,68 @@ fn is_english_or_typo(tok: &str, words: &dyn WordLookup) -> bool {
         || words
             .first_suggestion(tok)
             .is_some_and(|sug| is_one_typo_away(tok, &sug.to_ascii_lowercase()))
+}
+
+/// Fast offline spelling fix for clear 1-typo words, skipping protected spans.
+pub fn quick_fix_text(text: &str, words: &dyn WordLookup) -> Option<String> {
+    let protected = super::protect::find_protected_spans(text);
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut i = 0;
+    let bytes = text.as_bytes();
+
+    while i < bytes.len() {
+        if let Some(span) = protected.iter().find(|s| s.start == i) {
+            out.push_str(&text[span.start..span.end]);
+            i = span.end;
+            continue;
+        }
+        let ch = text[i..].chars().next()?;
+        if ch.is_ascii_alphabetic() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let word = &text[start..i];
+            let lower = word.to_ascii_lowercase();
+            if lower.len() >= 3
+                && !words.is_known(&lower)
+                && let Some(sug) = words.first_suggestion(&lower)
+                && is_one_typo_away(&lower, &sug.to_ascii_lowercase())
+            {
+                let replacement = match_case(word, &sug);
+                if replacement != word {
+                    changed = true;
+                }
+                out.push_str(&replacement);
+            } else {
+                out.push_str(word);
+            }
+        } else {
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    changed.then_some(out)
+}
+
+fn match_case(original: &str, suggestion: &str) -> String {
+    if original.chars().all(|c| c.is_ascii_uppercase()) {
+        suggestion.to_ascii_uppercase()
+    } else if original
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase())
+    {
+        let mut chars = suggestion.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        }
+    } else {
+        suggestion.to_ascii_lowercase()
+    }
 }
 
 fn has_enough_latin_letters(text: &str) -> bool {
@@ -151,7 +213,7 @@ fn extract_word_tokens(text: &str) -> Vec<String> {
 }
 
 /// Returns `true` if `suggestion` differs from `word` only by two swapped adjacent letters
-/// or one missing letter (plan §15.2).
+/// or one missing letter.
 fn is_one_typo_away(word: &str, suggestion: &str) -> bool {
     let a: Vec<char> = word.chars().collect();
     let b: Vec<char> = suggestion.chars().collect();
@@ -279,5 +341,12 @@ mod tests {
             language_gate(&UserText::new("is there somee spelling mistae"), &words),
             TextLanguage::English
         );
+    }
+
+    #[test]
+    fn quick_fix_fixes_clear_typos() {
+        let words = SpellbookWordLookup::load().expect("dict load");
+        let fixed = quick_fix_text("is there somee spelling mistae", &words);
+        assert_eq!(fixed.as_deref(), Some("is there somee spelling mistake"));
     }
 }

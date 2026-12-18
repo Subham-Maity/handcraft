@@ -1,4 +1,4 @@
-//! Asynchronous inference engine trait and request/event types (plan §6).
+//! Asynchronous inference engine trait and request/event types.
 
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ use crate::prompt::PromptAction;
 use super::error::InferenceError;
 use super::protocol::{SamplingConfig, TextSegment};
 
-/// Default context window size (`N_CTX`, plan §8.4).
+/// Default context window size (`N_CTX`).
 pub const DEFAULT_N_CTX: u32 = 1024;
 
 /// Model metadata required by [`InferenceEngine::ensure_loaded`].
@@ -142,7 +142,7 @@ pub enum InferenceEvent {
     },
 }
 
-/// Alias matching plan §6 naming.
+/// Convenience alias.
 pub type GenerateEvent = InferenceEvent;
 
 /// Request for a prefill/decode benchmark.
@@ -171,7 +171,7 @@ pub struct BenchResult {
     pub peak_rss_bytes: u64,
 }
 
-/// Asynchronous inference engine abstraction (plan §6).
+/// Asynchronous inference engine abstraction.
 pub trait InferenceEngine: Send + Sync {
     /// Ensures `model` is loaded with `params` (no-op if the same model is already loaded).
     fn ensure_loaded<'a>(

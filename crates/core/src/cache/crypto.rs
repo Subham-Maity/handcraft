@@ -1,4 +1,4 @@
-//! Payload encryption and key derivation for the suggestion cache (plan §7.2).
+//! Payload encryption and key derivation for the suggestion cache.
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};

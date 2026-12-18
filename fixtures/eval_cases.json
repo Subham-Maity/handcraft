@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "updated": "2026-12-15",
-  "notes": "Source of truth for quality tests (plan.md §15.6 and §19). English first. Group N cases are not English and must come back unchanged. split 'heldout' cases are never used to tune prompts (§19.2). Checks: see plan.md §19.2. Few-shot examples in plan.md §10.3 must not overlap these inputs.",
+  "notes": "Source of truth for quality tests. English first. Group N cases are not English and must come back unchanged. split 'heldout' cases are never used to tune prompts. Few-shot examples in the prompt templates must not overlap these inputs.",
   "few_shot_inputs": ["she dont like the the new desing", "can u tell me how too reset my pasword", "Please send the file.", "hey whats the update on the project, need it fast", "I wanted to tell you that the delivery will be delayed by two days because of the rain.", "we was late becuase the bus brokedown", "write email to manager asking for 2 days leave next week", "js function check if string palindrome"],
   "cases": [
     {"id": "T01", "group": "T", "split": "tune", "action": "fix", "instruction": null, "input": "i recieved your mesage yesterday", "must_keep": ["received", "message", "yesterday"], "variant_must_keep": ["message", "yesterday"], "must_not_add": ["please"], "must_remove": ["recieved", "mesage"], "expect_unchanged": false, "script": "latin", "edit_ratio_max": 0.35, "variant_edit_ratio_max": 0.6, "length_ratio": [0.8, 1.3], "quick_fix_expect": "I received your message yesterday", "good_example": "I received your message yesterday."},

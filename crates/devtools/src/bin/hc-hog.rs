@@ -1,4 +1,4 @@
-//! T0.10 & T0.6 memory hog tool: allocates and touches RAM until `ullAvailPhys` ≈ N MB.
+//! Memory hog tool: allocates and touches RAM until `ullAvailPhys` ≈ N MB.
 
 #[cfg(target_os = "windows")]
 mod win {

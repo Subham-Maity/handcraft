@@ -77,7 +77,7 @@ impl UserMessage {
     }
 }
 
-/// Maps any [`CoreError`] to a user-facing [`UserMessage`] (plan §17).
+/// Maps any [`CoreError`] to a user-facing [`UserMessage`].
 pub fn user_message(err: &CoreError) -> UserMessage {
     match err {
         CoreError::Action(e) => action_message(e),

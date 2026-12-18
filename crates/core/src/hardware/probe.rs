@@ -1,4 +1,4 @@
-//! Hardware probe types, trait, and SQLite profile persistence (plan §7.3, §13.1).
+//! Hardware probe types, trait, and SQLite profile persistence.
 
 use std::path::Path;
 use std::sync::Arc;

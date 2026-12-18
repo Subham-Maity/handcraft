@@ -1,4 +1,4 @@
-//! Post-processing and rejection rules for model outputs (plan §10.5).
+//! Post-processing and rejection rules for model outputs.
 
 use std::collections::HashSet;
 
@@ -58,13 +58,13 @@ pub const LANGUAGE_NAMES: &[&str] = &[
 /// Result of post-processing a raw model completion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostprocessOutcome {
-    /// Cleaned output that passed all §10.5 checks.
+    /// Cleaned output that passed all checks.
     Accepted(String),
-    /// Output failed a §10.5 check with a short reason.
+    /// Output failed a check with a short reason.
     Rejected(&'static str),
 }
 
-/// Cleans and validates a raw completion according to plan §10.5.
+/// Cleans and validates a raw completion according to the post-processing rules.
 pub fn postprocess_output(
     action: PromptAction,
     is_fix_variant: bool,
@@ -140,7 +140,7 @@ pub fn postprocess_output(
     PostprocessOutcome::Accepted(cleaned)
 }
 
-/// Normalizes outer and internal whitespace for suggestion deduplication (plan §10.5).
+/// Normalizes outer and internal whitespace for suggestion deduplication.
 pub fn normalize_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for word in text.split_whitespace() {
@@ -153,7 +153,7 @@ pub fn normalize_whitespace(text: &str) -> String {
 }
 
 /// Returns `true` if `candidate` equals `quick_fix` or any item in `earlier_suggestions`
-/// after whitespace normalization (plan §10.5).
+/// after whitespace normalization.
 pub fn is_duplicate_suggestion(
     candidate: &str,
     quick_fix: Option<&str>,

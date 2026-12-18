@@ -1,4 +1,4 @@
-//! T0.4 resumable download verification binary.
+//! Resumable download verification binary.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

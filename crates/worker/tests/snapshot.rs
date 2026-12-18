@@ -1,4 +1,4 @@
-//! Integration tests for T0.7: prompt snapshot reuse, prefix-state files, and batched variants.
+//! Integration tests for prompt snapshot reuse, prefix-state files, and batched variants.
 
 use std::fs;
 use std::num::NonZeroU32;

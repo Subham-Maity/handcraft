@@ -1,4 +1,4 @@
-//! T0.10 (fastpath language gate) & T0.6 (model mode) benchmark binary.
+//! Language-gate and model-mode benchmark binary.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -190,7 +190,7 @@ fn run_model(mut args: impl Iterator<Item = String>) -> ExitCode {
         0.0
     };
 
-    // Latency rows from plan §14.4:
+    // Reference latency rows:
     let t20_start = Instant::now();
     let _ = worker.generate(
         1,

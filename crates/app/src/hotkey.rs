@@ -1,4 +1,4 @@
-//! Global hotkey registration (`Ctrl+Alt+Space`, plan §11.1, Q4).
+//! Global hotkey registration (`Ctrl+Alt+Space`).
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};

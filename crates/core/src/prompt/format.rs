@@ -1,4 +1,4 @@
-//! Prompt assembly into `special: true/false` segments (plan §10.2).
+//! Prompt assembly into `special: true/false` segments.
 
 use crate::catalog::PromptFormat;
 use crate::inference::TextSegment;
@@ -47,7 +47,7 @@ pub fn assemble_request(
 }
 
 /// Assembles the Fix variant request using the `rewrite` prefix and `FIX_VARIANT_INSTRUCTION`
-/// (plan §8.3 step 6).
+/// per suggestion.
 pub fn assemble_fix_variant_request(fmt: &PromptFormat, text: &str) -> Vec<TextSegment> {
     assemble_request(
         fmt,
@@ -57,7 +57,7 @@ pub fn assemble_fix_variant_request(fmt: &PromptFormat, text: &str) -> Vec<TextS
     )
 }
 
-/// Computes `max_tokens` from `action` and `input_chars` (plan §8.7).
+/// Computes `max_tokens` from `action` and `input_chars`.
 ///
 /// `input_tokens` is estimated conservatively as `ceil(input_chars / 3)`.
 /// - `Fix` and `Rewrite`: `clamp(ceil(input_tokens * 1.5) + 16, 32, 256)`
@@ -78,7 +78,7 @@ pub fn max_tokens(action: PromptAction, input_chars: usize) -> u32 {
     limit as u32
 }
 
-/// Derives a deterministic RNG `seed_base` from the first 4 bytes of `lookup_hash` (plan §10.4).
+/// Derives a deterministic RNG `seed_base` from the first 4 bytes of `lookup_hash`.
 pub fn seed_base_from_hash(lookup_hash: &[u8]) -> u64 {
     let mut bytes = [0u8; 4];
     let n = lookup_hash.len().min(4);

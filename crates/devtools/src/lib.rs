@@ -1,1 +1,1 @@
-//! Development and Phase 0 measurement binaries for Handcraft (not shipped).
+//! Development and measurement binaries for Handcraft (not shipped).

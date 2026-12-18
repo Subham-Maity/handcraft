@@ -16,7 +16,7 @@ use crate::bootstrap::state::{ActivePopupSession, AppState};
 use crate::ui::toast::{ToastKind, show_toast};
 use crate::{MainWindow, PopupSuggestion, PopupWindow};
 
-/// Delay before warming the cache index on `--tray` startup (plan §7.4).
+/// Delay before warming the cache index on `--tray` startup.
 const INDEX_WARM_DELAY: Duration = Duration::from_secs(15);
 
 /// Gap in physical pixels between the text anchor and the popup window.

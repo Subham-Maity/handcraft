@@ -1,4 +1,4 @@
-//! Protected-span scanners (plan §15.3) used by both Quick fix and Fix post-processing.
+//! Protected-span scanners used by both Quick fix and Fix post-processing.
 
 /// Half-open character-index span `[start, end)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

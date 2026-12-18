@@ -1,4 +1,4 @@
-//! Pure-Rust memory bandwidth benchmark and model bench text (plan §13.2, §13.3).
+//! Pure-Rust memory bandwidth benchmark and model bench text.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -7,7 +7,7 @@ const MEMBENCH_BYTES: usize = 256 * 1024 * 1024;
 const MEMBENCH_THREADS: usize = 4;
 const MEMBENCH_PASSES: usize = 3;
 
-/// Fixed ~60-token English bench text (first 40 words of eval case `E05`, plan §13.3).
+/// Fixed ~60-token English bench text (first 40 words of eval case `E05`).
 pub const BENCH_TEXT: &str = "Hi everyone, here is a quick update on the website project. The design team finished the new home page last week, and the developers have started building it. We found a few problems with the old databse that slowed things";
 
 /// Allocates 256 MiB, initializes it once, and measures sustained 4-thread read bandwidth in GB/s.

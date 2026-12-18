@@ -1,4 +1,4 @@
-//! Prompt fixture, schema, overlap, self-check, and postprocess table tests (plan §19.1, §19.2).
+//! Prompt fixture, schema, overlap, self-check, and postprocess table tests.
 
 use std::collections::HashSet;
 use std::path::PathBuf;

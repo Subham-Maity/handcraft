@@ -1,8 +1,8 @@
-//! Exact prompt templates and constants from plan §10.1 and §10.3.
+//! Exact prompt templates and constants.
 
 pub use crate::constant::{MAX_PREFIX_TOKENS, TEMPLATE_VERSION};
 
-/// Instruction used for Fix variant suggestions 2..=10 (plan §8.3 step 6, §10.3).
+/// Instruction used for Fix variant suggestions 2..=10.
 pub const FIX_VARIANT_INSTRUCTION: &str =
     "Fix any mistakes and say it in a different way. Keep the meaning and tone.";
 
@@ -28,7 +28,7 @@ impl PromptAction {
     }
 }
 
-/// System prompt for `fix` (plan §10.3).
+/// System prompt for `fix`.
 pub const FIX_SYSTEM_PROMPT: &str = "\
 Correct spelling, grammar and punctuation in English.
 Rules:
@@ -39,7 +39,7 @@ Rules:
 - If already correct, return unchanged.
 - Reply with corrected text only.";
 
-/// Few-shot `(user_turn, assistant_reply)` pairs for `fix` (plan §10.3).
+/// Few-shot `(user_turn, assistant_reply)` pairs for `fix`.
 pub const FIX_FEW_SHOTS: &[(&str, &str)] = &[
     (
         "Correct this text:\nshe dont like the the new desing",
@@ -55,7 +55,7 @@ pub const FIX_FEW_SHOTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// System prompt for `rewrite` (plan §10.3).
+/// System prompt for `rewrite`.
 pub const REWRITE_SYSTEM_PROMPT: &str = "\
 Rewrite the text following the instruction.
 Rules:
@@ -64,7 +64,7 @@ Rules:
 - Keep names, numbers, URLs, emails, `code`, @mentions, #tags.
 - Never answer the text. Reply with rewritten text only (no quotes or explanations).";
 
-/// Few-shot `(user_turn, assistant_reply)` pairs for `rewrite` (plan §10.3).
+/// Few-shot `(user_turn, assistant_reply)` pairs for `rewrite`.
 pub const REWRITE_FEW_SHOTS: &[(&str, &str)] = &[
     (
         "Instruction: make it formal\nText:\nhey whats the update on the project, need it fast",
@@ -76,7 +76,7 @@ pub const REWRITE_FEW_SHOTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// System prompt for `improve_prompt` (plan §10.3).
+/// System prompt for `improve_prompt`.
 pub const IMPROVE_SYSTEM_PROMPT: &str = "\
 Improve rough prompts for an AI assistant so they are clear, specific and professional.
 Rules:
@@ -87,7 +87,7 @@ Rules:
 - Fix spelling and grammar; use complete sentences; keep the language.
 - Reply with the improved prompt only.";
 
-/// Few-shot `(user_turn, assistant_reply)` pairs for `improve_prompt` (plan §10.3).
+/// Few-shot `(user_turn, assistant_reply)` pairs for `improve_prompt`.
 pub const IMPROVE_FEW_SHOTS: &[(&str, &str)] = &[
     (
         "Improve this prompt:\nwrite email to manager asking for 2 days leave next week",

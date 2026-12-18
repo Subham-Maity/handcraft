@@ -1,4 +1,4 @@
-//! Deterministic, privacy-preserving cache key derivation (plan §7.1).
+//! Deterministic, privacy-preserving cache key derivation.
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -10,7 +10,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 const CACHE_KEY_PREFIX: &[u8] = b"hc-cache-v1\0";
 
-/// Normalizes text for exact-match cache keying (plan §7.1):
+/// Normalizes text for exact-match cache keying:
 /// 1. Unicode NFC normalization
 /// 2. `\r\n` and `\r` normalized to `\n`
 /// 3. Leading and trailing whitespace trimmed
@@ -22,7 +22,7 @@ pub fn normalize(s: &str) -> String {
     lf.trim().to_owned()
 }
 
-/// Builds the length-prefixed canonical byte representation for a cache lookup (plan §7.1).
+/// Builds the length-prefixed canonical byte representation for a cache lookup.
 pub fn canonical(
     action: Action,
     instruction: Option<&str>,
@@ -59,7 +59,7 @@ pub fn canonical(
     buf
 }
 
-/// Computes `HMAC-SHA256(key = lookup_key, msg = canonical(...))` (plan §7.1).
+/// Computes `HMAC-SHA256(key = lookup_key, msg = canonical(...))`.
 pub fn lookup_hash(
     lookup_key: &[u8; 32],
     action: Action,

@@ -1,5 +1,5 @@
 //! Worker process client (`WorkerEngine` implementing `InferenceEngine`) and legacy `WorkerClient`
-//! used by Phase 0 devtools.
+//! used by the developer tools.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -31,7 +31,7 @@ const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_CONSECUTIVE_LOAD_CRASHES: u32 = 2;
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Resolves the worker executable in `exe_dir` (plan §8.1).
+/// Resolves the worker executable in `exe_dir`.
 ///
 /// Prefers `handcraft-worker-avx2` when `prefer_avx2` is `true`, otherwise
 /// `handcraft-worker-compat`, falling back to `handcraft-worker` in the same directory.
@@ -61,7 +61,7 @@ pub fn prefix_sha8(sha256: &str) -> &str {
     &sha256[..end]
 }
 
-/// Builds the prefix-state `file_id` (`"<sha8>-t<TEMPLATE_VERSION>-<key>"`, plan §8.3 step 0).
+/// Builds the prefix-state `file_id` (`"<sha8>-t<TEMPLATE_VERSION>-<key>"`).
 pub fn prefix_file_id(sha256: &str, action: PromptAction) -> String {
     format!(
         "{}-t{TEMPLATE_VERSION}-{}",
@@ -70,7 +70,7 @@ pub fn prefix_file_id(sha256: &str, action: PromptAction) -> String {
     )
 }
 
-/// Deletes stale prefix-state `.bin` (and leftover `.tmp`) files from `prefix_dir` (plan §8.3 step 0).
+/// Deletes stale prefix-state `.bin` (and leftover `.tmp`) files from `prefix_dir`.
 ///
 /// When `active_sha8` is `Some(sha8)`, any `.bin` file whose stem does not begin with
 /// `"{sha8}-t{template_version}-"` is removed. When `active_sha8` is `None`, any `.bin` file
@@ -804,7 +804,7 @@ async fn shutdown_process(mut proc: WorkerProcess) {
 }
 
 // ---------------------------------------------------------------------------
-// Legacy synchronous WorkerClient for Phase 0 devtools
+// Legacy synchronous WorkerClient for the developer tools
 // ---------------------------------------------------------------------------
 
 /// Minimal client driving a single `handcraft-worker` child process over stdin/stdout.

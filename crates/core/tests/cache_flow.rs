@@ -1,4 +1,4 @@
-//! Integration tests for the encrypted suggestion cache service (plan §7).
+//! Integration tests for the encrypted suggestion cache service.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

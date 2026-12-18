@@ -1,4 +1,4 @@
-//! Integration tests for GGUF header parsing, format detection (plan §9.4), and ModelManager.
+//! Integration tests for GGUF header parsing, format detection, and ModelManager.
 
 use std::path::PathBuf;
 use std::sync::Arc;

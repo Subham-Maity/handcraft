@@ -1,6 +1,6 @@
-//! English-dominance language gate and protected spans (plan §15.2, §15.3).
+//! English-dominance language gate and protected spans.
 //!
-//! Rule-based Quick fix was evaluated in T0.10 and marked NO-GO; Fix relies on the model only.
+//! Rule-based dictionary Quick fix is available for obvious one-typo words; the model handles everything else.
 
 pub mod gate;
 pub mod protect;

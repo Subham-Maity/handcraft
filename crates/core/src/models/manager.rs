@@ -21,7 +21,7 @@ use super::gguf::read_gguf_metadata;
 use super::installed::{InstalledModel, SqliteInstalledModelStore};
 use super::job::{DownloadJob, DownloadStatus, SqliteDownloadJobStore};
 
-/// Required free disk space margin (1 GiB) above a model's file size (plan §9.2).
+/// Required free disk space margin (1 GiB) above a model's file size.
 pub const DISK_SAFETY_MARGIN_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Service interface for managing installed and downloadable GGUF models.

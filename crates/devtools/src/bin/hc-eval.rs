@@ -1,4 +1,4 @@
-//! T0.8 quality evaluation binary (English, greedy + sampled, plan §19.2).
+//! Quality evaluation binary (English, greedy + sampled).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -141,7 +141,7 @@ fn run(cli: &CliArgs) -> Result<(), String> {
     let mut report = String::new();
     let _ = writeln!(
         report,
-        "# T0.8 Quality Evaluation: `{}` (`{}`)\n",
+        "# Quality Evaluation: `{}` (`{}`)\n",
         cli.model_path
             .file_name()
             .and_then(|n| n.to_str())

@@ -1,4 +1,4 @@
-//! GGUF binary header parser and prompt format detection (plan §9.4).
+//! GGUF binary header parser and prompt format detection.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -173,7 +173,7 @@ pub fn read_gguf_metadata(path: &Path) -> Result<GgufInfo, ModelError> {
     })
 }
 
-/// Detects the Handcraft prompt format ID from GGUF architecture and chat template (plan §9.4).
+/// Detects the Handcraft prompt format ID from GGUF architecture and chat template.
 pub fn detect_prompt_format(
     architecture: Option<&str>,
     chat_template: Option<&str>,

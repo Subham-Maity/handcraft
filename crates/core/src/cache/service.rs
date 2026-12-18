@@ -1,4 +1,4 @@
-//! Encrypted suggestion cache service (plan §6, §7.1–§7.3).
+//! Encrypted suggestion cache service.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -114,7 +114,7 @@ impl DefaultCacheService {
             .map_err(|err| CacheError::Key(err.to_string()))?
             .is_none();
         if key_missing {
-            // Rows sealed with the lost key can never be read again (plan §7.3).
+            // Rows sealed with the lost key can never be read again.
             tracing::warn!("cache master key missing; clearing cache and creating a new key");
             self.store.clear()?;
         }

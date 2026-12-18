@@ -1,4 +1,4 @@
-//! End-to-end writing assist orchestration (plan §4.2, §6, §8.5).
+//! End-to-end writing assist orchestration.
 
 pub mod service;
 

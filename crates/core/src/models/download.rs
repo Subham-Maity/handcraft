@@ -144,7 +144,7 @@ pub fn validate_trusted_url(url: &str) -> Result<(), ModelError> {
     Ok(())
 }
 
-/// Builds the exact `curl` argument list from plan §9.3 (no `--max-time`, resume via `-C -`).
+/// Builds the exact `curl` argument list (no `--max-time`, resume via `-C -`).
 pub fn build_curl_args(url: &str, part_path: &Path) -> Vec<String> {
     vec![
         "-fL".to_string(),

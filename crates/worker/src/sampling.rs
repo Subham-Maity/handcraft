@@ -1,4 +1,4 @@
-//! Sampler chain construction for worker generation (plan §10.4).
+//! Sampler chain construction for worker generation.
 
 use handcraft_core::inference::SamplingConfig;
 use llama_cpp_2::sampling::LlamaSampler;
@@ -13,7 +13,7 @@ pub fn sampler_seed(index: u8, seed_base: u32) -> u32 {
     seed_base.wrapping_add(u32::from(index))
 }
 
-/// Builds the llama.cpp sampler chain for suggestion `index` (plan §10.4).
+/// Builds the llama.cpp sampler chain for suggestion `index`.
 pub fn build_sampler(index: u8, sampling: &SamplingConfig) -> LlamaSampler {
     if uses_greedy(index, sampling) {
         LlamaSampler::greedy()

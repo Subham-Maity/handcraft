@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-Phase 0/1 benchmark and memory measurement runner (T0.6, T1.13 / B1).
+Benchmark and memory measurement runner.
 #>
 param(
     [ValidateSet("bench", "idle")]
     [string]$Mode = "bench",
-    [string]$ModelsDir = "E:\models",
+    [string]$ModelsDir = "models",
     [int]$LeaveFreeMb = 1400,
     [string]$AffinityMask = "0xF",
     [string]$AppExe = ".\target\release\handcraft.exe",

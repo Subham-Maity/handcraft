@@ -1,4 +1,4 @@
-//! T0.5 prompt format and tokenization verification against `llama-server`.
+//! Prompt format and tokenization verification against `llama-server`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};

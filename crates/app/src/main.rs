@@ -260,7 +260,7 @@ mod tests {
             "--tray",
             "--data-dir",
             "C:\\temp\\hc",
-            "--use-model=E:\\models\\test.gguf",
+            "--use-model=C:\\models\\test.gguf",
         ])
         .expect("parse valid args");
 
@@ -269,7 +269,7 @@ mod tests {
             CliAction::Run(CliOptions {
                 start_in_tray: true,
                 data_dir: Some(PathBuf::from("C:\\temp\\hc")),
-                use_model: Some(PathBuf::from("E:\\models\\test.gguf")),
+                use_model: Some(PathBuf::from("C:\\models\\test.gguf")),
             })
         );
     }

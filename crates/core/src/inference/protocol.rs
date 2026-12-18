@@ -1,4 +1,4 @@
-//! JSON-lines protocol shared between `handcraft-core` and `handcraft-worker` (plan §8.2).
+//! JSON-lines protocol shared between `handcraft-core` and `handcraft-worker`.
 
 use serde::{Deserialize, Serialize};
 

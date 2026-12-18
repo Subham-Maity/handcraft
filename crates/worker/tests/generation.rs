@@ -1,4 +1,4 @@
-//! Integration tests for T1.9: streaming generation, sampling, stop strings,
+//! Integration tests for streaming generation, sampling, stop strings,
 //! `max_tokens` truncation, and `AtomicBool` cancellation.
 
 use std::fs;

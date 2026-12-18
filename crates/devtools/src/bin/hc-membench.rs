@@ -1,4 +1,4 @@
-//! T0.6 memory bandwidth benchmark binary (plan §13.2).
+//! Memory bandwidth benchmark binary.
 
 use handcraft_core::hardware::measure_memory_bandwidth_gbps;
 

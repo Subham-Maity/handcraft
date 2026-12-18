@@ -1,4 +1,4 @@
-//! Integration tests for [`AssistService`] (plan §4.2, §8.5, §10.5, §15.2).
+//! Integration tests for [`AssistService`].
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

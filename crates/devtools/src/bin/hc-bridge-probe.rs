@@ -1,4 +1,4 @@
-//! T0.3 bridge probe binary: tests Windows text capture and replace on Ctrl+Alt+F9.
+//! Bridge probe binary: tests Windows text capture and replace on Ctrl+Alt+F9.
 
 #[cfg(target_os = "windows")]
 mod win {
@@ -30,7 +30,7 @@ mod win {
         ShowWindow, TranslateMessage, WM_DESTROY, WNDCLASSW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
     };
 
-    const LOG_PATH: &str = "docs/phase0/raw/bridge-log.csv";
+    const LOG_PATH: &str = "target/bridge-log.csv";
     const DEFAULT_SETTLE_MS: u64 = 150;
 
     pub fn run() -> ExitCode {

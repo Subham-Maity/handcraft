@@ -1,4 +1,4 @@
-//! Models page and recommendation UI handlers (T2.5, T2.8).
+//! Models page and recommendation UI handlers.
 
 use std::rc::Rc;
 use std::sync::Arc;

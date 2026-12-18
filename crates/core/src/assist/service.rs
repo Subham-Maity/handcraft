@@ -1,4 +1,4 @@
-//! End-to-end writing assist orchestration (plan §4.2, §6, §8.5, §10.5).
+//! End-to-end writing assist orchestration.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,13 +21,21 @@ use crate::prompt::{
     assemble_request, is_duplicate_suggestion, max_tokens, postprocess_output,
 };
 
-/// Maximum number of retry seeds for a rejected or duplicate suggestion (plan §10.5).
+/// Maximum number of retry seeds for a rejected or duplicate suggestion.
 const MAX_RETRY_SEEDS: u32 = 2;
 
-/// Optional rule-based quick-fix hook (kept as a trait for testing; `None` in production per T0.10).
+/// Optional rule-based quick-fix hook.
 pub trait QuickFixer: Send + Sync {
     /// Attempts a fast, offline spelling/punctuation fix without invoking the LLM.
     fn fix(&self, text: &str) -> Option<String>;
+}
+
+struct WordLookupQuickFixer(Arc<dyn WordLookup>);
+
+impl QuickFixer for WordLookupQuickFixer {
+    fn fix(&self, text: &str) -> Option<String> {
+        crate::fastpath::gate::quick_fix_text(text, self.0.as_ref())
+    }
 }
 
 /// Opaque identifier for an active or completed assist request.
@@ -141,11 +149,13 @@ impl DefaultAssistService {
             }
         };
 
+        let quick_fixer: Arc<dyn QuickFixer> = Arc::new(WordLookupQuickFixer(Arc::clone(&words)));
+
         Self {
             engine,
             cache,
             words,
-            quick_fixer: None,
+            quick_fixer: Some(quick_fixer),
             hardware_probe: None,
             data_dir: PathBuf::new(),
             active_model: RwLock::new(None),
@@ -171,7 +181,7 @@ impl DefaultAssistService {
         *guard = model;
     }
 
-    /// Attaches an optional [`QuickFixer`] (used in tests; `None` in production per T0.10).
+    /// Attaches an optional [`QuickFixer`] (used in tests).
     pub fn with_quick_fixer(mut self, quick_fixer: Arc<dyn QuickFixer>) -> Self {
         self.quick_fixer = Some(quick_fixer);
         self

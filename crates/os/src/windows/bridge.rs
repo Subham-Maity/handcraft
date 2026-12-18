@@ -55,7 +55,7 @@ impl WindowsTextBridge {
         Self::with_paste_settle(DEFAULT_PASTE_SETTLE)
     }
 
-    /// Spawns the `hc-bridge` COM MTA thread with a custom paste settle delay (used by T0.3 probe).
+    /// Spawns the `hc-bridge` COM MTA thread with a custom paste settle delay (used by the bridge probe).
     pub fn with_paste_settle(paste_settle: Duration) -> Result<Self, BridgeError> {
         let (tx, rx) = mpsc::channel::<BridgeJob>();
         let (init_tx, init_rx) = mpsc::channel::<Result<(), BridgeError>>();
@@ -82,7 +82,7 @@ impl TextBridge for WindowsTextBridge {
             .send(BridgeJob::Capture { reply: reply_tx })
             .map_err(|_| BridgeError::Os("hc-bridge thread stopped".to_string()))?;
 
-        // Plan §11.2 step 9: time out waiting on UIA/capture if a target hangs.
+        // Time out waiting on UIA/capture if a target hangs.
         match reply_rx.recv_timeout(UIA_CALL_TIMEOUT + Duration::from_secs(2)) {
             Ok(res) => res,
             Err(_) => Err(BridgeError::Timeout("reading text from target app")),
@@ -278,7 +278,7 @@ fn capture_via_clipboard() -> Result<(String, bool), BridgeError> {
 
         let mut selected_all = false;
         if text.trim().is_empty() {
-            // Plan §11.2 step 6 / Q2 option A: select the whole field and copy again.
+            // Select the whole field and copy again.
             if send_ctrl_a() {
                 std::thread::sleep(Duration::from_millis(20));
                 let before_all = sequence_number();
